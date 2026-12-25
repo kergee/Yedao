@@ -12,7 +12,6 @@ import { astPlugin } from "../plugins/vite/ast"
 import { circularImportRefreshPlugin } from "../plugins/vite/hmr"
 import { customI18nHmrPlugin } from "../plugins/vite/i18n-hmr"
 import { localesJsonPlugin } from "../plugins/vite/locales-json"
-import i18nCompleteness from "../plugins/vite/utils/i18n-completeness"
 
 const pkgDir = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const pkg = JSON.parse(readFileSync(resolve(pkgDir, "./package.json"), "utf8"))
@@ -87,7 +86,6 @@ export const viteRenderBaseConfig = {
 
     DEBUG: process.env.DEBUG === "true",
 
-    I18N_COMPLETENESS_MAP: JSON.stringify({ ...i18nCompleteness, en: 100 }),
     CHANGELOG_CONTENT: JSON.stringify(changelogFile),
     "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV),
   },

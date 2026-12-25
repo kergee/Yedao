@@ -1,6 +1,5 @@
 import { ResponsiveSelect } from "@follow/components/ui/select/responsive.js"
 import { UserRole } from "@follow/constants"
-import { useTypeScriptHappyCallback } from "@follow/hooks"
 import { ACTION_LANGUAGE_MAP } from "@follow/shared"
 import { IN_ELECTRON } from "@follow/shared/constants"
 import { START_IN_TRAY_ARGS } from "@follow/shared/desktop-launch"
@@ -284,26 +283,8 @@ export const LanguageSelector = ({
           setGeneralSetting("language", value as string)
           dayjs.locale(value)
         }}
-        renderValue={useTypeScriptHappyCallback((item) => {
-          return <span>{defaultResources[item.value].lang.name}</span>
-        }, [])}
-        renderItem={useTypeScriptHappyCallback((item) => {
-          const lang = item.value
-          const percent = I18N_COMPLETENESS_MAP[lang]
-
-          const originalLanguageName = defaultResources[lang].lang.name
-
-          return (
-            <span className="group" key={lang}>
-              <span>
-                {originalLanguageName}
-                {typeof percent === "number" ? (percent >= 100 ? null : ` (${percent}%)`) : null}
-              </span>
-            </span>
-          )
-        }, [])}
         items={currentSupportedLanguages.map((lang) => ({
-          label: `langs.${lang}`,
+          label: defaultResources[lang].lang.name,
           value: lang,
         }))}
       />

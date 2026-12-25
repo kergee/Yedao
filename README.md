@@ -2,13 +2,13 @@
   <img src="./apps/desktop/layer/renderer/public/icon.svg" alt="页岛" width="76" height="76" />
   <h1>页岛</h1>
   <p>订阅世界，留在本地。</p>
-  <p><strong>Windows x64 · 1.0.6</strong> · 基于 Folo 1.19.0 · 独立维护的非官方版本</p>
+  <p><strong>Windows x64 · 1.0.7</strong> · 基于 Folo 1.19.0 · 独立维护的非官方版本</p>
   <p><a href="https://github.com/RSSNext/Folo">Folo 原项目</a> · <a href="./README.upstream.md">原版 README</a> · <a href="./LICENSE">许可证</a></p>
 </div>
 
 页岛是一款面向 Windows 的 RSS 阅读器。把文章链接粘贴到「发现」，就能查找订阅源。默认订阅到本机，阅读、收藏和整理文章都可以在本地完成。需要翻译或总结时，可以接入自己的模型服务。
 
-**[下载页岛 1.0.6 · Windows x64](https://github.com/kergee/Yedao/releases/download/v1.0.6/Yedao-1.0.6-win-x64.zip)** · [更新说明与 SHA-256 校验文件](https://github.com/kergee/Yedao/releases/tag/v1.0.6)
+**[下载页岛 1.0.7 · Windows x64](https://github.com/kergee/Yedao/releases/download/v1.0.7/Yedao-1.0.7-win-x64.zip)** · [更新说明与 SHA-256 校验文件](https://github.com/kergee/Yedao/releases/tag/v1.0.7)
 
 将 ZIP 完整解压到可写目录，运行 `Yedao.exe`。从页岛 1.0.x 升级前，建议先在「设置 → 关于 → 数据迁移」导出备份。完全退出旧版后，将新版解压到新目录运行。同一 Windows 用户会继续使用 `%APPDATA%\Yedao` 中的数据，无需重新导入。
 
@@ -27,10 +27,13 @@
 3. **准备离线阅读**。点击星标，把本机或云端文章保存到本机。退订后仍能阅读已收藏的正文。断网前可在「设置 → 关于 → 数据迁移」补齐图片。导出 PDF 时会先检查正文图片，缺图时提示重试。
 4. **选用 AI**。在「设置 → AI」启用 BYOK，添加提供商，填写地址、模型和密钥，测试后设为默认。只想手动调用时，关闭「通用」里的自动总结和翻译，并检查自动化规则及定时任务。
 
+在「设置 → 通用 → 语言」切换界面语言。可选 English、简体中文、繁體中文、日本語和 Français (France)。如需单独指定摘要和翻译的语言，请调整同一页的「AI 输出语言」。
+
 ## 近期更新
 
 | 版本 | 主要变化 |
 | --- | --- |
+| 1.0.7 | 语言选择框和下拉列表只显示语言名称，去掉翻译完成度百分比。保留已有语言偏好。 |
 | 1.0.6 | 双击智能文件夹可在展开和折叠之间切换，其他文件夹保持原状。修复快速双击产生重复浏览记录的问题。 |
 | 1.0.5 | 新增双击文件夹名称展开订阅源的操作，保留单击查看文章和右侧箭头。 |
 | 1.0.4 | 移除「增强设置」总开关。在「通用」直接调整按日期分组和长社交内容展开，在「外观」调整日期格式、代码主题、内联样式和窗口效果。 |
