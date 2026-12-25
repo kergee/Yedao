@@ -112,6 +112,10 @@ copyFileSync("LICENSE", join(out, "Folo-LICENSE.txt"))
 copyFileSync("icons/NOTICE.txt", join(out, "Icon-NOTICE.txt"))
 copyFileSync("icons/Apache-2.0.txt", join(out, "Apache-2.0.txt"))
 
+cpSync("LICENSES", join(out, "LICENSES"), { recursive: true })
+copyFileSync("NOTICE.md", join(out, "NOTICE.md"))
+copyFileSync("node_modules/@fontsource/sn-pro/LICENSE", join(out, "LICENSES/SN-Pro-OFL.txt"))
+
 const zip = `${out}-win-x64.zip`
 execFileSync("tar.exe", ["-a", "-cf", zip, "-C", "local-build", basename(out)], {
   windowsHide: true,

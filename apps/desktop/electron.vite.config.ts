@@ -4,6 +4,13 @@ import { resolve } from "pathe"
 import { getGitHash } from "../../scripts/lib"
 import rendererConfig from "./configs/vite.electron-render.config"
 
+// The SDK re-exports server packages. Only the wire identifiers are used on desktop.
+const protocol = resolve("configs/desktop-protocol.ts")
+const protocolAliases = {
+  "@folo-services/constants": protocol,
+  "@folo-services/exceptions": protocol,
+}
+
 export default defineConfig({
   main: {
     build: {
@@ -17,6 +24,7 @@ export default defineConfig({
     },
     resolve: {
       alias: {
+        ...protocolAliases,
         "@shared": resolve("packages/shared/src"),
         "@pkg": resolve("./package.json"),
         "@locales": resolve("../../locales"),
@@ -43,5 +51,11 @@ export default defineConfig({
       },
     },
   },
-  renderer: rendererConfig,
+  renderer: {
+    ...rendererConfig,
+    resolve: {
+      ...rendererConfig.resolve,
+      alias: { ...rendererConfig.resolve.alias, ...protocolAliases },
+    },
+  },
 })
