@@ -1,4 +1,5 @@
 {
+  "notifications.testBody": "This is a local test notification from Yedao.",
   "contextMenu.copy": "Copy",
   "contextMenu.copyImage": "Copy Image",
   "contextMenu.copyImageAddress": "Copy Image Address",

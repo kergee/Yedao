@@ -9,7 +9,9 @@ import { join } from "pathe"
 
 import { apiClient } from "./lib/api-client"
 import { getManagedAuthCookies, getPreferredSessionTokenCookie } from "./lib/auth-cookies"
+import { t } from "./lib/i18n"
 import { store } from "./lib/store"
+import { defaultAlertSettings, validateAlertSettings } from "./local-alerts"
 import type { RestoreHooks } from "./library-transfer"
 import { fetchPhoto, registerPhotoReader } from "./offline-photos"
 import { applyNetwork, currentNetwork } from "./lib/proxy"
@@ -36,16 +38,12 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
         const sender = window()?.webContents
         if (sender && !sender.isDestroyed() && sender.getURL().startsWith("app://folo.is/"))
           sender.send("rss-updated", batch?.ai)
-        if (batch?.alerts.length && Notification.isSupported()) {
+        if (batch?.alerts.length) {
           try {
-            const notice = new Notification({
-              title: `页岛 · ${batch.alerts.length}`,
-              body: batch.alerts.slice(0, 3).join("\n").slice(0, 240),
-            })
-            notice.on("click", () => window()?.show())
-            notice.show()
+            notify({ articles: batch.alerts })
           } catch {
-            /* The feed is saved even when the OS does not accept notifications. */
+            // Notification storage or OS failures must not fail a successful feed update.
+            console.warn("Could not record a local notification")
           }
         }
       },
@@ -72,6 +70,35 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
         ),
     ))
   }
+  const settings = () => store.get("alertSettings") ?? defaultAlertSettings
+  function notify(message: { articles: string[] } | { test: string }) {
+    open().alerts.dispatch(
+      settings(),
+      message,
+      Notification.isSupported(),
+      (body, complete) => {
+        const notice = new Notification({
+          title: "test" in message ? "页岛" : `页岛 · ${message.articles.length}`,
+          body,
+        })
+        notice.once("failed", () => complete("failed"))
+        notice.once("show", () => complete("shown"))
+        notice.on("click", () => {
+          const main = window()
+          if (!main || main.isDestroyed()) return
+          if (main.isMinimized()) main.restore()
+          main.show()
+          main.focus()
+        })
+        notice.show()
+      },
+      () => {
+        const sender = window()?.webContents
+        if (sender && !sender.isDestroyed() && sender.getURL().startsWith("app://folo.is/"))
+          sender.send("local-alert-changed")
+      },
+    )
+  }
   registerPhotoReader((id) => open().photos.response(id))
   ipcMain.handle("desktop-rss", async (event, req: DeviceRequest): Promise<DeviceResult> => {
     const frame = event.senderFrame
@@ -96,6 +123,37 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
         return {}
       }
       if (staged || transferring) return { error: "busy" }
+      if (req.type === "alerts") {
+        switch (req.operation) {
+          case "save": {
+            let next
+            try {
+              next = validateAlertSettings(req.settings)
+            } catch {
+              return { error: "invalid" }
+            }
+            store.set("alertSettings", next)
+            break
+          }
+          case "test":
+            notify({ test: t("notifications.testBody") })
+            break
+          case "clear":
+            open().alerts.clear()
+            break
+          case "read":
+            break
+          default:
+            return { error: "invalid" }
+        }
+        return {
+          alerts: {
+            settings: settings(),
+            history: open().alerts.list(),
+            supported: Notification.isSupported(),
+          },
+        }
+      }
       if (req.type === "network") {
         const network = req.settings ? normalizeNetwork(req.settings) : currentNetwork()
         await applyNetwork(network)

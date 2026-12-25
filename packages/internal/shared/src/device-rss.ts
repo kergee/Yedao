@@ -78,7 +78,19 @@ export type NetworkReport = {
   reference: string[]
   checks: { host: string; direct: string; proxy: string }[]
 }
+export type AlertSettings = { enabled: boolean; quiet: boolean; start: string; end: string }
+export type AlertRecord = {
+  id: number
+  time: number
+  count: number
+  body: string
+  status: "sent" | "shown" | "quiet" | "failed" | "unsupported"
+}
+export type AlertPanel = { settings: AlertSettings; history: AlertRecord[]; supported: boolean }
+
 export type DeviceRequest =
+  | { type: "alerts"; operation: "read" | "test" | "clear" }
+  | { type: "alerts"; operation: "save"; settings: AlertSettings }
   | { type: "network"; settings?: NetworkSettings; diagnose?: boolean }
   | { type: "finishMigration"; ticket: string; commit: boolean }
   | { type: "recent" }
@@ -113,6 +125,7 @@ export type DeviceRequest =
   | { type: "remove"; id: string }
   | { type: "read" | "star"; ids: string[]; value: boolean }
 export type DeviceResult = {
+  alerts?: AlertPanel
   network?: NetworkSettings
   detected?: string
   report?: NetworkReport

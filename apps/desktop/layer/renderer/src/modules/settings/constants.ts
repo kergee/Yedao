@@ -9,7 +9,7 @@ export const isGuestAccessibleSettingTab = (tab?: string | null) => {
   if (
     typeof window !== "undefined" &&
     window.electron &&
-    ["ai", "integration", "spotlight", "data-control", "cli", "feeds"].includes(tab)
+    ["ai", "integration", "spotlight", "data-control", "cli", "feeds", "notifications"].includes(tab)
   )
     return true
   return GUEST_ALLOWED_SETTING_TABS_SET.has(tab)

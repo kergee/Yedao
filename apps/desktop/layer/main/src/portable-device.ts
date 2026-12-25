@@ -3,10 +3,12 @@ import type { Device } from "./desktop-byok"
 import { providerStorage } from "./desktop-byok"
 import { store } from "./lib/store"
 import { applyNetwork, currentNetwork } from "./lib/proxy"
+import { validateAlertSettings } from "./local-alerts"
 import { storedNetwork } from "./network"
 import { fallbackOrigin } from "./rsshub-reader"
 
 const keys = [
+  "alertSettings",
   "hubFallback",
   "network",
   "appearance",
@@ -51,6 +53,10 @@ export function parseNative(text: string): Native {
   for (const k of keys) {
     const value = prefs[k]
     if (value == null) continue
+    if (k === "alertSettings") {
+      prefs.alertSettings = validateAlertSettings(prefs.alertSettings)
+      continue
+    }
     if (k === "network") {
       prefs.network = storedNetwork(prefs.network, prefs.proxy)
       continue

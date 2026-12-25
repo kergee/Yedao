@@ -7,6 +7,7 @@ type StoreData = {
   "notifications-persistent-ids"?: string[] | null
   /** The push token the server has for this device, once an upload succeeded */
   "notifications-token-sent"?: string | null
+  alertSettings?: import("@follow/shared/device-rss").AlertSettings
   appearance?: "light" | "dark" | "system" | null
   cacheSizeLimit?: number | null
   cliSyncEnabled?: boolean | null

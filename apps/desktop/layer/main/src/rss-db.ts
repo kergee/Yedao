@@ -18,6 +18,7 @@ import { parseHTML } from "linkedom"
 
 import type { RestoreHooks } from "./library-transfer"
 import { exportLibrary, restoreLibrary } from "./library-transfer"
+import { AlertHistory } from "./local-alerts"
 import { OfflinePhotos } from "./offline-photos"
 import { archiveURL, canonicalLink, fetchArchive, fetchPost } from "./rss-archive"
 import { articleLink, articleMarkup, escapeHTML, webURL } from "./rss-content"
@@ -109,6 +110,7 @@ type Protector = {
   decryptString: (bytes: Buffer) => string
 }
 export class RssDatabase {
+  readonly alerts: AlertHistory
   readonly photos: OfflinePhotos
   private db: DatabaseSync
   private rules = compileRules("[]")
@@ -192,6 +194,7 @@ export class RssDatabase {
     loadPhoto?: (url: string, stop: AbortSignal) => Promise<Buffer>,
   ) {
     this.db = new DatabaseSync(path)
+    this.alerts = new AlertHistory(this.db)
     this.photos = new OfflinePhotos(this.db, () => this.notify(), loadPhoto)
     this.db.exec(`PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY,endpoint BLOB NOT NULL,home TEXT,title TEXT,view INTEGER,checked INTEGER,failed INTEGER,due INTEGER,etag TEXT,modified TEXT);

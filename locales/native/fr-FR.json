@@ -1,4 +1,5 @@
 {
+  "notifications.testBody": "Notification locale de test de Yedao.",
   "contextMenu.copy": "Copier",
   "contextMenu.copyImage": "Copier l'image",
   "contextMenu.copyImageAddress": "Copier l'adresse de l'image",

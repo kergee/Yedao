@@ -19,7 +19,12 @@ import { useI18n } from "~/hooks/common"
 import { ipcServices } from "~/lib/client"
 import { useMessaging, useTestMessaging } from "~/queries/messaging"
 
-export const SettingNotifications = () => {
+import { LocalNotifications } from "./LocalNotifications"
+
+export const SettingNotifications = () =>
+  IN_ELECTRON ? <LocalNotifications /> : <CloudNotifications />
+
+const CloudNotifications = () => {
   const t = useI18n()
   const { isLoading, data } = useMessaging()
   const { dismiss } = useCurrentModal()

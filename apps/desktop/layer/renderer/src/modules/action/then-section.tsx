@@ -298,18 +298,19 @@ export const ThenSection = ({ index, variant: _variant = "detail" }: ThenSection
                         )}
 
                         {/* Settings button */}
-                        {action.settingsPath && !IN_ELECTRON && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            buttonClassName="rounded-lg"
-                            onClick={() => {
-                              settingModalPresent(action.settingsPath)
-                            }}
-                          >
-                            {t("actions.action_card.settings")}
-                          </Button>
-                        )}
+                        {action.settingsPath &&
+                          (!IN_ELECTRON || action.settingsPath === "notifications") && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              buttonClassName="rounded-lg"
+                              onClick={() => {
+                                settingModalPresent(action.settingsPath)
+                              }}
+                            >
+                              {t("actions.action_card.settings")}
+                            </Button>
+                          )}
 
                         {/* Delete button */}
                         <IconButton

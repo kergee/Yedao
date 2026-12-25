@@ -1,4 +1,5 @@
 {
+  "notifications.testBody": "這是來自頁島的本機測試通知。",
   "contextMenu.copy": "複製",
   "contextMenu.copyImage": "複製圖片",
   "contextMenu.copyImageAddress": "複製圖片網址",

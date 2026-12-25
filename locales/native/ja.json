@@ -1,4 +1,5 @@
 {
+  "notifications.testBody": "頁島からのローカルテスト通知です。",
   "contextMenu.copy": "コピー",
   "contextMenu.copyImage": "画像をコピー",
   "contextMenu.copyImageAddress": "画像アドレスをコピー",

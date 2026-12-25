@@ -16,7 +16,7 @@ import { repository } from "@pkg"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { useBlocker } from "react-router"
+import { useBlocker, useLocation } from "react-router"
 import { toast } from "sonner"
 import { useEventCallback } from "usehooks-ts"
 
@@ -104,6 +104,26 @@ export const ActionSetting = () => {
 
   const [selectedRuleIndex, setSelectedRuleIndex] = useState(0)
   const actionQuery = usePrefetchActions()
+  const location = useLocation()
+  const requested: unknown = location.state?.notificationRule
+  useEffect(() => {
+    if (
+      !IN_ELECTRON ||
+      typeof requested !== "number" ||
+      !Number.isInteger(requested) ||
+      requested < 0 ||
+      requested >= actions.length ||
+      actionQuery.isPending
+    )
+      return
+    setSelectedRuleIndex(requested)
+    const frame = requestAnimationFrame(() => {
+      for (const el of document.querySelectorAll('[data-rule-index="' + requested + '"]')) {
+        if (el.getClientRects().length) el.scrollIntoView({ block: "nearest" })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [location.key, requested, actionQuery.isPending])
 
   useEffect(() => {
     if (actions.length === 0) {
@@ -168,17 +188,18 @@ export const ActionSetting = () => {
           </div>
           <div className="flex flex-col gap-3 @[960px]:hidden">
             {actions.map((_, actionIdx) => (
-              <RuleCard
-                key={actionIdx}
-                index={actionIdx}
-                mode="compact"
-                defaultOpen={actionIdx === selectedRuleIndex}
-                onOpenChange={(open) => {
-                  if (open) {
-                    setSelectedRuleIndex(actionIdx)
-                  }
-                }}
-              />
+              <div key={actionIdx} data-rule-index={actionIdx}>
+                <RuleCard
+                  index={actionIdx}
+                  mode="compact"
+                  defaultOpen={actionIdx === selectedRuleIndex}
+                  onOpenChange={(open) => {
+                    if (open) {
+                      setSelectedRuleIndex(actionIdx)
+                    }
+                  }}
+                />
+              </div>
             ))}
           </div>
         </div>
@@ -416,6 +437,7 @@ const RuleListItem = ({
   return (
     <button
       type="button"
+      data-rule-index={index}
       onClick={() => onSelect(index)}
       {...contextMenuProps}
       className={cn(
