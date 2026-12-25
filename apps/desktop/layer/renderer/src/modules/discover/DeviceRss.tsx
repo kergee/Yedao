@@ -52,6 +52,11 @@ const palette = [
   ["bg-brown", "border-brown/50"],
 ] as const
 
+// Reveal the active feed without resetting the native disclosure on the first click of a double-click.
+function revealFolder(folder: HTMLDetailsElement | null) {
+  if (folder) folder.open = true
+}
+
 export function DeviceSources({ view }: { view: FeedViewType }) {
   const { t } = useTranslation()
   const { items, feeds, folders } = useRss()
@@ -197,7 +202,7 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
         return (
           <details
             key={name}
-            open={filter !== "all" || selected || undefined}
+            ref={filter !== "all" || selected ? revealFolder : undefined}
             data-testid="device-category"
             className="group/folder"
             onDragOver={(event) => {
@@ -244,7 +249,11 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
                 title={t("smart.count", { label, size: group.length, unread: count })}
                 onClick={(e) => {
                   e.preventDefault()
-                  navigateEntry({ feedId: id, view })
+                  if (e.detail <= 1) navigateEntry({ feedId: id, view })
+                }}
+                onDoubleClick={(e) => {
+                  const folder = e.currentTarget.closest("details")
+                  if (folder) folder.open = !folder.open
                 }}
               >
                 <span className="truncate">{label}</span>
