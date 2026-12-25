@@ -1,0 +1,12 @@
+Yedao - interface icon credits
+
+MingCute Icon by MingCute Design
+https://github.com/mingcute-design/mingcute-icons
+Source: @iconify-json/mingcute 1.2.8 (Apache License 2.0)
+License text: Apache-2.0.txt
+
+The open-source icons are mapped to compatibility names in icons/catalog.json.
+They are adapted to CSS, inline SVG, native templates and React Native components.
+Colors and SVG attributes have been adjusted for theming and platform support.
+The reader assistant and orbit symbols are original designs for this fork.
+Provider names and trademarks belong to their respective owners.

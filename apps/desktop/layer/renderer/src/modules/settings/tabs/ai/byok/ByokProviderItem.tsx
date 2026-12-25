@@ -1,0 +1,105 @@
+import { Button } from "@follow/components/ui/button/index.js"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@follow/components/ui/tooltip/index.jsx"
+import type { UserByokProviderConfig } from "@follow/shared/settings/interface"
+import { useTranslation } from "react-i18next"
+
+import type { DeviceProfile } from "~/lib/desktop-byok"
+
+import { devicePresets } from "./constants"
+
+interface ByokProviderItemProps {
+  device?: DeviceProfile
+  active?: boolean
+  activate?: () => void
+  provider: UserByokProviderConfig
+  onDelete: () => void
+  /** Without it the provider can only be deleted */
+  onEdit?: () => void
+}
+
+const PROVIDER_LABELS: Record<string, string> = {
+  openai: "OpenAI",
+  google: "Google",
+  "vercel-ai-gateway": "Vercel AI Gateway",
+  openrouter: "OpenRouter",
+}
+
+export const ByokProviderItem = ({
+  provider,
+  onEdit,
+  onDelete,
+  device,
+  active,
+  activate,
+}: ByokProviderItemProps) => {
+  const { t } = useTranslation("ai")
+
+  const providerLabel =
+    device?.label ||
+    devicePresets.find((p) => p.value === device?.provider.split(":")[0])?.label ||
+    PROVIDER_LABELS[provider.provider] ||
+    provider.provider
+
+  return (
+    <div className="group -ml-3 rounded-lg border border-border p-3 transition-colors hover:bg-material-medium">
+      <div className="flex items-center justify-between">
+        <div className="flex-1">
+          <div className="flex items-center gap-2">
+            <h4 className="text-sm font-medium text-text">{providerLabel}</h4>
+            {/* A provider without a key is skipped by the server, so it is not configured */}
+            {device || provider.apiKey ? (
+              <span className="inline-flex rounded-full bg-accent/10 px-2 py-1 text-xs text-accent">
+                {t(device && active ? "byok.device.default" : "byok.providers.configured")}
+              </span>
+            ) : (
+              <span className="inline-flex rounded-full bg-orange/10 px-2 py-1 text-xs text-orange">
+                {t("byok.providers.missing_api_key")}
+              </span>
+            )}
+          </div>
+          {device && (
+            <p className="mt-1 text-xs text-text-secondary">
+              {device.model} · {new URL(device.url).host}
+            </p>
+          )}
+        </div>
+
+        <div className="ml-4 flex items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100">
+          {device && !active && (
+            <Button variant="ghost" size="sm" onClick={activate}>
+              {t("byok.device.select")}
+            </Button>
+          )}
+          {onEdit && (
+            <Tooltip delayDuration={300}>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("byok.providers.edit")}
+                  onClick={onEdit}
+                >
+                  <i className="i-mgc-edit-cute-re size-4" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t("byok.providers.edit")}</TooltipContent>
+            </Tooltip>
+          )}
+          <Tooltip delayDuration={300}>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={t("byok.providers.delete")}
+                onClick={onDelete}
+              >
+                <i className="i-mgc-delete-2-cute-re size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t("byok.providers.delete")}</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+    </div>
+  )
+}

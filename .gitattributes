@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.patch whitespace=-trailing-space
+# This inline snapshot checks exact code indentation, including whitespace-only lines.
+apps/desktop/layer/renderer/src/lib/__tests__/parse-html.test.ts whitespace=-trailing-space
