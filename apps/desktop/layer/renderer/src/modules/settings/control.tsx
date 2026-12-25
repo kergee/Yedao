@@ -103,6 +103,7 @@ export const SettingSwitch: Component<{
 }
 
 export const SettingInput: Component<{
+  placeholder?: string
   label: string
   value: string
   onChange: ChangeEventHandler<HTMLInputElement>
@@ -111,7 +112,18 @@ export const SettingInput: Component<{
   type: string
   vertical?: boolean
   labelClassName?: string
-}> = ({ value, label, onChange, onBlur, onKeyDown, labelClassName, className, type, vertical }) => {
+}> = ({
+  value,
+  label,
+  onChange,
+  onBlur,
+  onKeyDown,
+  labelClassName,
+  className,
+  type,
+  vertical,
+  placeholder,
+}) => {
   const id = useId()
   const titleCaseIfEnglish = useTitleCaseIfEnglish()
 
@@ -133,6 +145,7 @@ export const SettingInput: Component<{
         type={type}
         id={id}
         value={value}
+        placeholder={placeholder}
         onChange={onChange}
         onBlur={onBlur}
         onKeyDown={onKeyDown}

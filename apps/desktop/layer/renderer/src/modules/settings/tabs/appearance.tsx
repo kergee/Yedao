@@ -25,7 +25,6 @@ import {
 import { useTranslation } from "react-i18next"
 import { bundledThemesInfo } from "shiki/themes"
 
-import { useGeneralSettingKey } from "~/atoms/settings/general"
 import {
   customCSSPreviewAtom,
   getUISettings,
@@ -44,22 +43,15 @@ import { SETTING_MODAL_ID } from "../constants"
 import { SettingActionItem, SettingDescription, SettingTabbedSegment } from "../control"
 import { createDefineSettingItem } from "../helper/builder"
 import { createSettingBuilder } from "../helper/setting-builder"
-import {
-  useWrapEnhancedSettingItem,
-  WrapEnhancedSettingTab,
-} from "../hooks/useWrapEnhancedSettingItem"
 import { SettingItemGroup } from "../section"
 import { ContentFontSelector, UIFontSelector } from "../sections/fonts"
 
 const SettingBuilder = createSettingBuilder(useUISettingValue)
-const _defineItem = createDefineSettingItem("ui", useUISettingValue, setUISetting)
+const defineItem = createDefineSettingItem("ui", useUISettingValue, setUISetting)
 
 export const SettingAppearance = () => {
   const { t } = useTranslation("settings")
   const isMobile = useMobile()
-  const defineItem = useWrapEnhancedSettingItem(_defineItem, WrapEnhancedSettingTab.Appearance)
-  // These controls set enhanced settings, which only apply while Enhanced Settings is on
-  const enhancedSettings = useGeneralSettingKey("enhancedSettings")
   return (
     <div className="mt-4">
       <SettingBuilder
@@ -147,7 +139,7 @@ export const SettingAppearance = () => {
           },
 
           ThumbnailRatio,
-          enhancedSettings && DateFormat,
+          DateFormat,
 
           defineItem("hideRecentReader", {
             label: t("appearance.hide_recent_reader.label"),
@@ -164,7 +156,7 @@ export const SettingAppearance = () => {
             value: t("appearance.code_highlighting.title"),
           },
 
-          enhancedSettings && ShikiTheme,
+          ShikiTheme,
 
           defineItem("guessCodeLanguage", {
             label: t("appearance.guess_code_language.label"),

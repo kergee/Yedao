@@ -25,6 +25,8 @@ import { followClient } from "~/lib/api-client"
 import { createErrorToaster } from "~/lib/error-parser"
 
 import { DiscoverFeedCard } from "../discover/DiscoverFeedCard"
+import { useRss } from "~/lib/device-rss"
+import { LocalDiscovery, useLocalDiscovery } from "../discover/LocalDiscovery"
 import { FeedForm } from "../discover/FeedForm"
 
 const formSchema = z.object({
@@ -70,6 +72,8 @@ export function SimpleDiscoverModal({ dismiss }: { dismiss: () => void }) {
     },
   })
 
+  const local = useRss((s) => s.local)
+  const preview = useLocalDiscovery()
   const watchedType = form.watch("type")
   const currentConfig = typeConfig[watchedType]
 
@@ -146,6 +150,12 @@ export function SimpleDiscoverModal({ dismiss }: { dismiss: () => void }) {
   )
 
   function onSubmit(values: z.infer<typeof formSchema>) {
+    if (local && /^https?:\/\//i.test(values.keyword.trim())) {
+      jotaiStore.set(discoverSearchDataAtom, [])
+      preview.mutate(values.keyword.trim())
+      return
+    }
+    preview.reset()
     mutation.mutate(values)
   }
 
@@ -221,6 +231,9 @@ export function SimpleDiscoverModal({ dismiss }: { dismiss: () => void }) {
         </form>
       </Form>
 
+      {local && preview.variables === form.watch("keyword").trim() && (
+        <LocalDiscovery search={preview} onAdded={dismiss} />
+      )}
       {/* Search Results */}
       {discoverSearchData && discoverSearchData.length > 0 && (
         <div className="mt-6 flex-1">

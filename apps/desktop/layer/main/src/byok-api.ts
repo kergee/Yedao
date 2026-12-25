@@ -1,3 +1,4 @@
+import { aiFetch } from "./network"
 export type Profile = {
   url: string
   model: string
@@ -56,7 +57,7 @@ export async function complete(
     JSON.stringify(messages).length > 180000
   )
     throw new Error("request")
-  const response = await fetch(`${config.url}/chat/completions`, {
+  const response = await aiFetch(`${config.url}/chat/completions`, {
     method: "POST",
     redirect: "error",
     signal,
@@ -148,7 +149,7 @@ async function bounded(response: Response, limit: number) {
 }
 
 export async function listModels(config: Profile) {
-  const response = await fetch(`${config.url}/models`, {
+  const response = await aiFetch(`${config.url}/models`, {
     signal: AbortSignal.timeout(20000),
     redirect: "error",
     headers: config.key ? { Authorization: `Bearer ${config.key}` } : {},
@@ -171,7 +172,7 @@ export async function listModels(config: Profile) {
 
 export async function synthesize(config: Profile, input: string, signal: AbortSignal) {
   if (!config.speech || !input.trim() || input.length > 4096) throw new Error("request")
-  const res = await fetch(`${config.url}/audio/speech`, {
+  const res = await aiFetch(`${config.url}/audio/speech`, {
     method: "POST",
     signal,
     redirect: "error",
@@ -214,7 +215,7 @@ export async function transcribe(
   data.append("model", config.transcription)
   data.append("response_format", "srt")
   data.append("file", new Blob([new Uint8Array(audio)]), `clip.${format}`)
-  const res = await fetch(`${config.url}/audio/transcriptions`, {
+  const res = await aiFetch(`${config.url}/audio/transcriptions`, {
     method: "POST",
     signal,
     redirect: "error",

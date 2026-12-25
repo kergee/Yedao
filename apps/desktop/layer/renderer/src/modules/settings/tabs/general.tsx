@@ -14,7 +14,7 @@ import { cn } from "@follow/utils/utils"
 import { useQuery } from "@tanstack/react-query"
 import dayjs from "dayjs"
 import { useAtom } from "jotai"
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import { useTranslation } from "react-i18next"
 
 import { currentSupportedLanguages } from "~/@types/constants"
@@ -29,8 +29,7 @@ import {
   useGeneralSettingSelector,
   useGeneralSettingValue,
 } from "~/atoms/settings/general"
-import { useDialog } from "~/components/ui/modal/stacked/hooks"
-import { useProxyValue, useSetProxy } from "~/hooks/biz/useProxySetting"
+import { NetworkPanel } from "./NetworkPanel"
 import { useMinimizeToTrayValue, useSetMinimizeToTray } from "~/hooks/biz/useTraySetting"
 import { fallbackLanguage } from "~/i18n"
 import { ipcServices } from "~/lib/client"
@@ -39,17 +38,13 @@ import { Destination } from "~/modules/discover/DeviceRss"
 import { setTranslationCache } from "~/modules/entry-content/atoms"
 import { fetchTtsVoices } from "~/modules/player/tts-service"
 
-import { PaidBadge, SettingDescription, SettingInput, SettingSwitch } from "../control"
+import { PaidBadge, SettingDescription, SettingSwitch } from "../control"
 import { createSetting } from "../helper/builder"
 import { SettingPaidLevels } from "../helper/setting-builder"
-import {
-  useWrapEnhancedSettingItem,
-  WrapEnhancedSettingTab,
-} from "../hooks/useWrapEnhancedSettingItem"
 import { useSetSettingTab } from "../modal/context"
 import { SettingItemGroup } from "../section"
 
-const { defineSettingItem: _defineSettingItem, SettingBuilder } = createSetting(
+const { defineSettingItem, SettingBuilder } = createSetting(
   "general",
   useGeneralSettingValue,
   setGeneralSetting,
@@ -83,11 +78,6 @@ export const SettingGeneral = () => {
     })
   }, [])
 
-  const defineSettingItem = useWrapEnhancedSettingItem(
-    _defineSettingItem,
-    WrapEnhancedSettingTab.General,
-  )
-
   // The server's translation experiment lets some free accounts translate the articles they open:
   // their own switch, on unless turned off, stands for the paid plans' one
   const direct = useDesktopByok((s) => s.enabled)
@@ -107,13 +97,9 @@ export const SettingGeneral = () => {
         description: t("general.action.translation.description"),
       })
 
-  const { ask } = useDialog()
-  const reRenderKey = useGeneralSettingKey("enhancedSettings")
-
   return (
     <div className="mt-4">
       <SettingBuilder
-        key={reRenderKey.toString()}
         settings={[
           {
             type: "title",
@@ -216,29 +202,7 @@ export const SettingGeneral = () => {
           !direct && VoiceSelector,
 
           { type: "title", value: t("general.network") },
-          IN_ELECTRON && NettingSetting,
-
-          { type: "title", value: t("general.advanced") },
-
-          defineSettingItem("enhancedSettings", {
-            label: t("general.enhanced.label"),
-            description: t("general.enhanced.description"),
-            onChangeGuard(value) {
-              if (value) {
-                ask({
-                  variant: "danger",
-                  title: t("general.enhanced.enable.modal.title"),
-                  message: t("general.enhanced.enable.modal.description"),
-                  confirmText: t("general.enhanced.enable.modal.confirm"),
-                  cancelText: t("general.enhanced.enable.modal.cancel"),
-                  onConfirm: () => {
-                    setGeneralSetting("enhancedSettings", value)
-                  },
-                })
-                return "handled"
-              }
-            },
-          }),
+          IN_ELECTRON && NetworkPanel,
         ]}
       />
     </div>
@@ -418,50 +382,6 @@ const ActionLanguageSelector = () => {
         ]}
       />
     </div>
-  )
-}
-
-const NettingSetting = () => {
-  const { t } = useTranslation("settings")
-  const proxyConfig = useProxyValue()
-  const setProxyConfig = useSetProxy()
-  // Applied on blur or Enter: every keystroke would otherwise reset the session proxy, and the
-  // partial values in between are invalid
-  const [draft, setDraft] = useState<string | null>(null)
-  const [isInvalid, setIsInvalid] = useState(false)
-
-  const applyDraft = async () => {
-    if (draft === null) return
-    const input = draft.trim()
-    // A host and port without a scheme, as most proxy apps show it, is an HTTP proxy
-    const proxy = input && !input.includes("://") ? `http://${input}` : input
-    const accepted = await setProxyConfig(proxy)
-    const invalid = !!proxy && !accepted
-    setIsInvalid(invalid)
-    if (!invalid) setDraft(null)
-  }
-
-  return (
-    <SettingItemGroup>
-      <SettingInput
-        type="text"
-        label={t("general.proxy.label")}
-        labelClassName="w-[150px]"
-        value={draft ?? proxyConfig}
-        onChange={(event) => {
-          setDraft(event.target.value)
-          setIsInvalid(false)
-        }}
-        onBlur={applyDraft}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur()
-        }}
-      />
-      {isInvalid && (
-        <SettingDescription className="text-red">{t("general.proxy.invalid")}</SettingDescription>
-      )}
-      <SettingDescription>{t("general.proxy.description")}</SettingDescription>
-    </SettingItemGroup>
   )
 }
 

@@ -1,5 +1,5 @@
 {
-  "app.api_unreachable": "Unable to connect to the server. Please check your network connection.",
+  "app.api_unreachable": "Folo cloud is unavailable. Local reading and direct feed access are still available.",
   "app.copied_to_clipboard": "Copied to clipboard",
   "app.request_timeout": "The server took too long to respond. Please try again.",
   "auth.error.account_not_linked": "This email belongs to a Folo account that isn't verified yet. Sign in to it once with a magic link on app.folo.is (leave the password empty), then try this sign-in method again.",

@@ -2,7 +2,7 @@ import { env } from "@follow/shared/env.desktop"
 import { createDesktopAPIHeaders } from "@follow/utils/headers"
 import { FollowClient } from "@follow-app/client-sdk"
 import PKG, { mainHash, version as appVersion } from "@pkg"
-import { net } from "electron"
+import { officialFetch } from "../network"
 import { gte } from "semver"
 
 import { WindowManager } from "~/manager/window"
@@ -16,10 +16,9 @@ export const followClient = new FollowClient({
   timeout: 10000,
 
   baseURL: env.VITE_API_URL,
-  // Chromium's network stack, so the app's proxy settings apply. The session cookie is put
-  // on the request by the interceptor below; Chromium's own cookie handling stays off.
+  // The interceptor attaches the managed session cookie.
   fetch: async (input, options = {}) =>
-    net.fetch(input.toString(), {
+    officialFetch(input.toString(), {
       ...options,
       credentials: "omit",
       cache: "no-store",

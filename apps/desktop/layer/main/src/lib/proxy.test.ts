@@ -1,98 +1,40 @@
 import { session } from "electron"
-import type { Mock } from "vitest"
-import { beforeEach, describe, expect, it, vi } from "vitest"
-
-import { logger } from "../logger"
-import { getProxyConfig, setProxyConfig, updateProxy } from "./proxy"
+import { it, expect, vi } from "vitest"
+import { applyNetwork, browserRules, currentNetwork } from "./proxy"
+import { normalizeNetwork, storedNetwork } from "../network"
 import { store } from "./store"
-
-vi.mock("electron", () => ({
-  session: {
-    defaultSession: {
-      setProxy: vi.fn(),
-    },
-  },
-}))
-
-vi.mock("./store", () => ({
-  store: {
-    set: vi.fn(),
-    get: vi.fn(),
-    delete: vi.fn(),
-  },
-}))
-
-vi.mock("../logger", () => ({
-  logger: {
-    log: vi.fn(),
-  },
-}))
-
-describe("proxy", () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
-  describe("setProxyConfig", () => {
-    it("should set proxy config and return true for valid proxy", () => {
-      const proxy = "http://localhost:8080"
-      const result = setProxyConfig(proxy)
-      expect(store.set).toHaveBeenCalledWith("proxy", "http://localhost:8080")
-      expect(result).toBe(true)
-    })
-
-    it("should set sock proxy config", () => {
-      const proxy = "socks://localhost:8080"
-      const result = setProxyConfig(proxy)
-      expect(store.set).toHaveBeenCalledWith("proxy", "socks://localhost:8080")
-      expect(result).toBe(true)
-    })
-
-    it("should handle default port", () => {
-      // https://github.com/RSSNext/Follow/issues/1197
-      const proxy = "http://example.com:80"
-      const result = setProxyConfig(proxy)
-      expect(store.set).toHaveBeenCalledWith("proxy", "http://example.com")
-      expect(result).toBe(true)
-    })
-
-    it("should return false for invalid proxy", () => {
-      const proxy = "invalid-proxy"
-      const result = setProxyConfig(proxy)
-      expect(store.delete).toHaveBeenCalledWith("proxy")
-      expect(result).toBe(false)
-    })
-  })
-
-  describe("getProxyConfig", () => {
-    it("should return normalized proxy config if set", () => {
-      ;(store.get as Mock).mockReturnValue("http://localhost:8080")
-      const result = getProxyConfig()
-      expect(result).toBe("http://localhost:8080")
-    })
-
-    it("should compatible dirty data", () => {
-      ;(store.get as Mock).mockReturnValue("http://localhost:8080,direct://")
-      const result = getProxyConfig()
-      expect(result).toBe("http://localhost:8080")
-    })
-  })
-
-  describe("updateProxy", () => {
-    it("should set system proxy mode if no proxy config is set", () => {
-      ;(store.get as Mock).mockReturnValue("")
-      updateProxy()
-      expect(session.defaultSession.setProxy).toHaveBeenCalledWith({ mode: "system" })
-    })
-
-    it("should set proxy rules if proxy config is set", () => {
-      ;(store.get as Mock).mockReturnValue("http://localhost:8080")
-      updateProxy()
-      expect(logger.log).toHaveBeenCalledWith("Loading proxy: http://localhost:8080,direct://")
-      expect(session.defaultSession.setProxy).toHaveBeenCalledWith({
-        proxyRules: "http://localhost:8080,direct://",
-        proxyBypassRules: "<local>",
-      })
-    })
-  })
+vi.mock("electron", () => ({ session: { defaultSession: { setProxy: vi.fn() } } }))
+vi.mock("./store", () => ({ store: { get: vi.fn() } }))
+const address = "http://127.0.0.1:7890"
+it("migrates old routes without overriding a saved address", () => {
+  const config = normalizeNetwork()
+  const old = JSON.parse(JSON.stringify(config))
+  delete old.other
+  expect(storedNetwork(old, address)).toEqual({ ...config, address })
+  expect(storedNetwork({ ...old, address }, "http://example.org").address).toBe(address)
+  expect(storedNetwork(config, address).address).toBe("")
+  vi.mocked(store.get).mockReturnValueOnce(undefined).mockReturnValueOnce(address)
+  expect(currentNetwork().address).toBe(address)
+})
+it("orders DIRECT before the shared proxy and bypasses private hosts", () => {
+  const rules = browserRules("auto", address)
+  expect(rules.proxyRules).toBe("direct://," + address)
+  expect(rules.proxyBypassRules).toContain("192.168.0.0/16")
+  expect(rules.proxyBypassRules).toContain("*.local")
+})
+it("does not use the OS proxy in direct mode", () => {
+  expect(browserRules("direct", address)).toEqual({ mode: "direct" })
+  expect(browserRules("auto", "")).toEqual({ mode: "direct" })
+})
+it("does not fall back to direct in proxy-only mode", () => {
+  expect(browserRules("proxy", address).proxyRules).toBe(address)
+  expect(browserRules("proxy", "").proxyRules).not.toContain("direct")
+})
+it("updates the session on changes without resetting identical rules", async () => {
+  const next = { ...normalizeNetwork(), address }
+  await applyNetwork(next)
+  await applyNetwork(next)
+  expect(session.defaultSession.setProxy).toHaveBeenCalledTimes(1)
+  await applyNetwork({ ...next, other: "direct" })
+  expect(session.defaultSession.setProxy).toHaveBeenLastCalledWith({ mode: "direct" })
 })

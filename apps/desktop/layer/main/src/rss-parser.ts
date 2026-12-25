@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import type { LocalArticle, LocalImage } from "@follow/shared/device-rss"
 import { DOMParser, parseHTML } from "linkedom"
 
+import { routedFetch } from "./network"
 import { articleLink as link, articleMarkup, textWithImages, webURL } from "./rss-content"
 
 const maxBytes = 5 * 1024 * 1024
@@ -244,11 +245,16 @@ export async function downloadText(
   endpoint: string,
   headers: Record<string, string>,
   signal: AbortSignal,
+  service: "rss" | "hub" = "rss",
 ) {
   let url = webURL(endpoint)
   const limited = AbortSignal.any([signal, AbortSignal.timeout(30000)])
   for (let count = 0; count < 5; count++) {
-    const response = await fetch(url, { headers, signal: limited, redirect: "manual" })
+    const response = await routedFetch(service, url, {
+      headers,
+      signal: limited,
+      redirect: "manual",
+    })
     if (response.status === 304) return { status: 304 as const }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel()

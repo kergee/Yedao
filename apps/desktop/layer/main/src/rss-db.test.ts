@@ -33,6 +33,55 @@ afterEach(() => {
   for (const db of dbs.splice(0)) db.close()
   vi.restoreAllMocks()
 })
+describe("local discovery", () => {
+  it("previews without subscribing and detects duplicates after add", async () => {
+    const { db, download } = create()
+    const request = { type: "discover" as const, url }
+    expect((await db.handle(request)).feeds).toEqual([
+      { url, title: "Example", count: 25, first: "Test 0", subscribed: false },
+    ])
+    expect(download).toHaveBeenCalledTimes(1)
+    expect((await db.handle({ type: "add", url })).id).toBeTruthy()
+    expect((await db.handle(request)).feeds?.[0]?.subscribed).toBe(true)
+  })
+  it("resolves relative feed links without loading other origins, credentials or duplicates", async () => {
+    const { db, download } = create()
+    download.mockResolvedValueOnce(
+      result(
+        '<html><head><base href="/blog/"><link rel="alternate" type="application/atom+xml" href="atom.xml"><link rel="alternate" type="application/rss+xml" href="//127.0.0.1/rss"></head><body><a href="atom.xml">Atom</a><a href="https://user@example.org/rss">RSS</a></body></html>',
+      ),
+    )
+    const res = await db.handle({ type: "discover", url })
+    expect(res.feeds?.map((f) => f.url)).toEqual(["https://example.org/blog/atom.xml"])
+    expect(download).toHaveBeenCalledTimes(2)
+  })
+  it("tries bounded common paths and only lists validated feeds", async () => {
+    const { db, download } = create()
+    download.mockImplementation(async (u) =>
+      u.endsWith("/rss") ? xml : result("<html>home</html>"),
+    )
+    expect((await db.handle({ type: "discover", url })).feeds?.map((f) => f.url)).toEqual([
+      "https://example.org/rss",
+    ])
+    expect(download.mock.calls.length).toBeLessThanOrEqual(7)
+  })
+  it("recovers when the declared feed is broken", async () => {
+    const { db, download } = create()
+    download.mockImplementation(async (u) =>
+      u.endsWith("/atom.xml") ? xml : result('<html><a href="/broken">RSS</a></html>'),
+    )
+    expect((await db.handle({ type: "discover", url })).feeds?.map((f) => f.url)).toEqual([
+      "https://example.org/atom.xml",
+    ])
+  })
+  it("rejects bad URLs and reports connection timeouts", async () => {
+    const { db, download } = create()
+    expect((await db.handle({ type: "discover", url: "file:///test" })).error).toBe("invalid")
+    expect(download).not.toHaveBeenCalled()
+    download.mockRejectedValueOnce(new DOMException("Timeout", "TimeoutError"))
+    expect((await db.handle({ type: "discover", url })).reason).toBe("timeout")
+  })
+})
 describe("local library", () => {
   const post = {
     remoteId: "123",

@@ -5,7 +5,8 @@ import {
 import { env } from "@follow/shared/env.desktop"
 import { createAuthRequestOriginHeaders, createDesktopAPIHeaders } from "@follow/utils/headers"
 import PKG from "@pkg"
-import { net, shell } from "electron"
+import { officialFetch } from "../../network"
+import { shell } from "electron"
 import { IpcMethod, IpcService } from "electron-ipc-decorator"
 
 import { BETTER_AUTH_COOKIE_NAME_SESSION_TOKEN } from "~/constants/app"
@@ -36,7 +37,7 @@ export class AuthService extends IpcService {
 
   @IpcMethod()
   async loginProviders() {
-    const response = await net.fetch(`${env.VITE_API_URL}/better-auth/get-providers`, {
+    const response = await officialFetch(`${env.VITE_API_URL}/better-auth/get-providers`, {
       credentials: "omit",
       headers: this.getAuthRequestHeaders(),
       signal: AbortSignal.timeout(12000),
@@ -177,7 +178,7 @@ export class AuthService extends IpcService {
     payload: Record<string, unknown>,
     headers?: Record<string, string>,
   ) {
-    const response = await net.fetch(`${env.VITE_API_URL}/better-auth${path}`, {
+    const response = await officialFetch(`${env.VITE_API_URL}/better-auth${path}`, {
       method: "POST",
       credentials: "omit",
       headers: {
@@ -230,11 +231,7 @@ export class AuthService extends IpcService {
   }
 
   /**
-   * Every API request of the renderer travels through here. It goes out with `net.fetch`,
-   * Chromium's network stack, so it follows the same proxy settings as the rest of the app,
-   * including the system proxy, PAC files and SOCKS. Node's `fetch` would ignore all of
-   * those. Cookies are attached by hand from the managed auth cookies, so Chromium's own
-   * cookie handling is switched off for these requests.
+   * Use the official service network policy and attach managed cookies explicitly.
    */
   @IpcMethod()
   async fetchWithAuth(payload: {
@@ -263,7 +260,7 @@ export class AuthService extends IpcService {
       }
     }
 
-    const response = await net.fetch(payload.url, {
+    const response = await officialFetch(payload.url, {
       method: payload.method,
       credentials: "omit",
       headers,
@@ -312,19 +309,17 @@ export class AuthService extends IpcService {
 
   @IpcMethod()
   async signOutRemote(token?: string): Promise<void> {
-    await net
-      .fetch(`${env.VITE_API_URL}/better-auth/sign-out`, {
-        method: "POST",
-        credentials: "omit",
-        headers: this.getAuthRequestHeaders(
-          token
-            ? {
-                Cookie: buildBetterAuthSessionTokenCookieHeader(env.VITE_API_URL, token),
-              }
-            : undefined,
-        ),
-      })
-      .catch(() => {})
+    await officialFetch(`${env.VITE_API_URL}/better-auth/sign-out`, {
+      method: "POST",
+      credentials: "omit",
+      headers: this.getAuthRequestHeaders(
+        token
+          ? {
+              Cookie: buildBetterAuthSessionTokenCookieHeader(env.VITE_API_URL, token),
+            }
+          : undefined,
+      ),
+    }).catch(() => {})
 
     await this.clearSessionToken()
   }
@@ -347,7 +342,7 @@ export class AuthService extends IpcService {
           )
         : "")
 
-    const response = await net.fetch(`${env.VITE_API_URL}/better-auth/two-factor/verify-totp`, {
+    const response = await officialFetch(`${env.VITE_API_URL}/better-auth/two-factor/verify-totp`, {
       method: "POST",
       credentials: "omit",
       headers: this.getAuthRequestHeaders({

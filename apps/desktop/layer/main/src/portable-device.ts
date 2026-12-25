@@ -2,10 +2,13 @@ import { profile } from "./byok-api"
 import type { Device } from "./desktop-byok"
 import { providerStorage } from "./desktop-byok"
 import { store } from "./lib/store"
+import { applyNetwork, currentNetwork } from "./lib/proxy"
+import { storedNetwork } from "./network"
 import { fallbackOrigin } from "./rsshub-reader"
 
 const keys = [
   "hubFallback",
+  "network",
   "appearance",
   "cacheSizeLimit",
   "minimizeToTray",
@@ -15,6 +18,8 @@ const keys = [
 type Native = { device: Device; prefs: Partial<Pick<typeof store.store, (typeof keys)[number]>> }
 export function readNative(): Native {
   const prefs = Object.fromEntries(keys.map((k) => [k, store.get(k)]))
+  delete prefs.proxy
+  prefs.network = currentNetwork()
   return { device: providerStorage().read(), prefs }
 }
 export function parseNative(text: string): Native {
@@ -46,6 +51,10 @@ export function parseNative(text: string): Native {
   for (const k of keys) {
     const value = prefs[k]
     if (value == null) continue
+    if (k === "network") {
+      prefs.network = storedNetwork(prefs.network, prefs.proxy)
+      continue
+    }
     if (k === "hubFallback") {
       if (typeof value !== "string") throw new Error("origin")
       fallbackOrigin(value)
@@ -61,6 +70,8 @@ export function parseNative(text: string): Native {
             : typeof value === "boolean"
     if (!valid) throw new Error("preference")
   }
+  prefs.network = storedNetwork(prefs.network, prefs.proxy)
+  delete prefs.proxy
   return { device, prefs }
 }
 export function writeNative(snapshot: Native) {
@@ -70,4 +81,7 @@ export function writeNative(snapshot: Native) {
     if (v === undefined) store.delete(k)
     else store.set(k, v)
   }
+  void applyNetwork(currentNetwork()).catch(() =>
+    console.warn("Network settings will apply on restart"),
+  )
 }

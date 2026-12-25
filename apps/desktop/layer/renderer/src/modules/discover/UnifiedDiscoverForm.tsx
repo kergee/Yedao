@@ -42,14 +42,15 @@ import { DiscoverImport } from "./DiscoverImport"
 import { DiscoverInboxList } from "./DiscoverInboxList"
 import { DiscoverTransform } from "./DiscoverTransform"
 import { DiscoverUser } from "./DiscoverUser"
+import { LocalDiscovery, useLocalDiscovery } from "./LocalDiscovery"
 import { FeedForm } from "./FeedForm"
 
 const isFeedLikeUrl = (value: string) => {
   const trimmed = value.trim()
-  return /^(?:https?:\/\/|rsshub:\/\/|folo:\/\/|follow:\/\/)/.test(trimmed)
+  return /^(?:https?:\/\/|rsshub:\/\/|folo:\/\/|follow:\/\/)/i.test(trimmed)
 }
 
-const isWebUrl = (value: string) => /^https?:\/\//.test(value.trim())
+const isWebUrl = (value: string) => /^https?:\/\//i.test(value.trim())
 
 // Auto-detect input type
 function detectInputType(value: string): "rss" | "rsshub" | "search" {
@@ -135,6 +136,7 @@ export function UnifiedDiscoverForm() {
   const { ensureLogin, isLoggedIn } = useRequireLogin()
   const local = useRss((s) => s.local)
   const { run, busy } = useRssCommands()
+  const preview = useLocalDiscovery()
   const [directURL, setDirectURL] = useState("")
   const { present, dismissAll } = useModalStack()
   const isMobile = useMobile()
@@ -151,9 +153,10 @@ export function UnifiedDiscoverForm() {
   })
 
   const { trigger } = form
-  const target = useWatch({ control: form.control, name: "target" })
+  const selectedTarget = useWatch({ control: form.control, name: "target" })
   const keyword = useWatch({ control: form.control, name: "keyword" }).trim()
   const detectedType = detectInputType(keyword)
+  const target = detectedType === "search" ? selectedTarget : "feeds"
   const publicHub = detectedType === "rsshub" && !!publicHubRoute(keyword)
   const atomKeyRef = useRef(keywordFromSearch + target)
 
@@ -165,7 +168,11 @@ export function UnifiedDiscoverForm() {
     trigger("keyword")
   }, [trigger, keywordFromSearch])
 
-  const discoverSearchData = useDiscoverSearchData()?.[atomKeyRef.current] || []
+  const savedResults = useDiscoverSearchData()
+  const discoverSearchData =
+    preview.isIdle && atomKeyRef.current === keyword + target
+      ? savedResults?.[atomKeyRef.current] || []
+      : []
 
   const mutation = useMutation({
     mutationFn: async ({ keyword, target }: { keyword: string; target: "feeds" | "lists" }) => {
@@ -176,12 +183,11 @@ export function UnifiedDiscoverForm() {
 
       setDiscoverSearchData((prev) => ({
         ...prev,
-        [atomKeyRef.current]: data,
+        [keyword + target]: data,
       }))
 
       return data
     },
-    onError: createErrorToaster(t("discover.search_failed")),
   })
 
   const handleKeywordChange = useCallback(
@@ -287,13 +293,21 @@ export function UnifiedDiscoverForm() {
     [form],
   )
 
-  function onSubmit(values: DiscoverFormData) {
+  function onSubmit(values: DiscoverFormData, official = false) {
+    if (local && isWebUrl(values.keyword) && (!official || privateAddress(values.keyword.trim()))) {
+      mutation.reset()
+      setDirectURL("")
+      preview.mutate(values.keyword.trim())
+      return
+    }
     const input = values.keyword.trim()
     if (
       local &&
       ((!publicHubRoute(input) && privateAddress(input)) ||
-        (!isLoggedIn && (isWebUrl(input) || !!publicHubRoute(input))))
+        (!isLoggedIn && !!publicHubRoute(input)))
     ) {
+      preview.reset()
+      mutation.reset()
       setDirectURL(input)
       return
     }
@@ -302,6 +316,7 @@ export function UnifiedDiscoverForm() {
       return
     }
 
+    preview.reset()
     const inputType = detectInputType(input)
     const url = values.keyword.trim()
     const presentFeedForm = () =>
@@ -319,14 +334,18 @@ export function UnifiedDiscoverForm() {
     // A web address may be a site rather than a feed, so it goes through discovery,
     // which finds the site's feeds; a feed address still opens its preview directly
     const target = inputType === "search" ? values.target : "feeds"
-    atomKeyRef.current = values.keyword + target
+    atomKeyRef.current = input + target
     mutation.mutate(
-      { keyword: values.keyword, target },
+      { keyword: input, target },
       {
+        onError: (err) => {
+          if (local && isWebUrl(input)) preview.mutate(input)
+          else createErrorToaster(t("discover.search_failed"))(err)
+        },
         onSuccess: (data) => {
           if (inputType !== "rss") return
           if (local) {
-            if (!data.length && isWebUrl(url)) setDirectURL(url)
+            if (!data.length && isWebUrl(url)) preview.mutate(url)
             return
           }
           // Discovery knows only feeds someone follows or a page links to, so a new feed
@@ -350,7 +369,7 @@ export function UnifiedDiscoverForm() {
     <>
       <Form {...form}>
         <form
-          onSubmit={form.handleSubmit(onSubmit)}
+          onSubmit={form.handleSubmit((values) => onSubmit(values))}
           className="w-full max-w-2xl"
           data-testid="discover-form"
         >
@@ -391,9 +410,9 @@ export function UnifiedDiscoverForm() {
                     {local && isWebUrl(keyword) && !privateAddress(keyword) && !directURL && (
                       <ToolLink
                         icon="i-mgc-computer-cute-re"
-                        label={t("device_rss.private")}
+                        label={t("device_rss.official")}
                         onClick={() => {
-                          if (!busy) void run({ type: "add", url: keyword })
+                          if (!mutation.isPending) onSubmit(form.getValues(), true)
                         }}
                       />
                     )}
@@ -480,7 +499,9 @@ export function UnifiedDiscoverForm() {
                 data-testid="discover-form-submit"
                 disabled={!form.formState.isValid}
                 type="submit"
-                isLoading={mutation.isPending}
+                isLoading={
+                  mutation.isPending || (preview.isPending && preview.variables === keyword)
+                }
               >
                 {detectedType === "search" ? t("words.search") : t("discover.preview")}
               </Button>
@@ -538,7 +559,11 @@ export function UnifiedDiscoverForm() {
       </Form>
 
       <div className="mt-8 w-full max-w-2xl">
-        {local && (directURL || (mutation.isError && isWebUrl(form.getValues("keyword")))) && (
+        {local && preview.variables === keyword && <LocalDiscovery search={preview} />}
+        {local && mutation.isError && mutation.variables?.keyword === keyword && (
+          <p className="mb-4 text-sm text-text-secondary">{t("device_rss.offline")}</p>
+        )}
+        {local && directURL && directURL === keyword && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-fill-secondary p-4">
             <span className="text-sm text-text-secondary">
               {directURL && /^rsshub:/i.test(directURL) && !publicHubRoute(directURL)
@@ -558,7 +583,8 @@ export function UnifiedDiscoverForm() {
             )}
           </div>
         )}
-        {(mutation.isSuccess || !!discoverSearchData?.length) && (
+        {((mutation.isSuccess && preview.isIdle && mutation.variables?.keyword === keyword) ||
+          !!discoverSearchData?.length) && (
           <div className="mb-4 flex items-center gap-2 text-sm text-text-secondary">
             {/* Named after what the search looked for, which the segment may no longer show */}
             {(mutation.variables?.target ?? target) === "lists"

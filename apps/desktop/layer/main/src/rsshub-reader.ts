@@ -95,7 +95,7 @@ export async function withHubFallback(
   signal: AbortSignal,
   origin: string,
   official: (stop: AbortSignal) => ReturnType<typeof readHubFeed>,
-  direct = downloadText,
+  direct: typeof downloadText = (url, headers, signal) => downloadText(url, headers, signal, "hub"),
 ) {
   const publicRoute = publicHubRoute(route)
   const canFallback = !!origin && !!publicRoute

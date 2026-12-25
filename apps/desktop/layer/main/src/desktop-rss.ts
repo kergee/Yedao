@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs"
 import type { DeviceRequest, DeviceResult } from "@follow/shared/device-rss"
 import { env } from "@follow/shared/env.desktop"
 import type { BrowserWindow } from "electron"
-import { app, dialog, ipcMain, net, Notification, safeStorage } from "electron"
+import { app, dialog, ipcMain, Notification, safeStorage } from "electron"
 import { join } from "pathe"
 
 import { apiClient } from "./lib/api-client"
@@ -12,6 +12,8 @@ import { getManagedAuthCookies, getPreferredSessionTokenCookie } from "./lib/aut
 import { store } from "./lib/store"
 import type { RestoreHooks } from "./library-transfer"
 import { fetchPhoto, registerPhotoReader } from "./offline-photos"
+import { applyNetwork, currentNetwork } from "./lib/proxy"
+import { diagnose, findProxy, hubContext, normalizeNetwork, routedFetch } from "./network"
 import { parseNative, readNative, writeNative } from "./portable-device"
 import { publicHost, RssDatabase } from "./rss-db"
 import { fallbackOrigin, readHubFeed, withHubFallback } from "./rsshub-reader"
@@ -59,9 +61,15 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
           ) {
             throw new Error("login")
           }
-          return readHubFeed(apiClient, url, stop, feedId)
+          return hubContext.run(true, () => readHubFeed(apiClient, url, stop, feedId))
         }),
-      (url, stop) => fetchPhoto(url, (u) => publicHost(u, true), net.fetch.bind(net), stop),
+      (url, stop) =>
+        fetchPhoto(
+          url,
+          (u) => publicHost(u, true),
+          (input, init) => routedFetch("other", input, init),
+          stop,
+        ),
     ))
   }
   registerPhotoReader((id) => open().photos.response(id))
@@ -88,6 +96,16 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
         return {}
       }
       if (staged || transferring) return { error: "busy" }
+      if (req.type === "network") {
+        const network = req.settings ? normalizeNetwork(req.settings) : currentNetwork()
+        await applyNetwork(network)
+        if (req.settings) {
+          store.set("network", network)
+          store.delete("proxy")
+        }
+        const detected = await findProxy(network.address)
+        return { network, detected, report: req.diagnose ? await diagnose(detected) : undefined }
+      }
       if (req.type === "hubFallback") {
         if (req.url !== undefined) store.set("hubFallback", fallbackOrigin(req.url.trim()))
         return { address: store.get("hubFallback") ?? "" }

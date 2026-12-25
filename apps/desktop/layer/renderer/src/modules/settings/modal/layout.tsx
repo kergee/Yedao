@@ -25,7 +25,6 @@ import { useRequireLogin } from "~/hooks/common/useRequireLogin"
 import { useUpgradePlanModal } from "~/modules/plan"
 
 import { isGuestAccessibleSettingTab, SETTING_MODAL_ID } from "../constants"
-import { EnhancedSettingsIndicator } from "../helper/EnhancedIndicator"
 import { SettingSyncIndicator } from "../helper/SyncIndicator"
 import { useAvailableSettings, useSettingPageContext } from "../hooks/use-setting-ctx"
 import { SettingsSidebarTitle } from "../title"
@@ -138,7 +137,6 @@ export function SettingModalLayout(props: PropsWithChildren) {
                 </nav>
 
                 <div className="relative -mb-6 flex h-8 shrink-0 items-center justify-end gap-2">
-                  <EnhancedSettingsIndicator />
                   {(!IN_ELECTRON || loggedIn) && <SettingSyncIndicator />}
                 </div>
               </div>

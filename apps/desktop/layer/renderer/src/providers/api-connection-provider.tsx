@@ -17,9 +17,9 @@ export const ApiConnectionProvider = () => {
     if (unreachable) {
       // Re-runs update the toast in place. Sonner defers dismissals, so dismissing and
       // recreating it under the same id would let the stale dismissal remove the new toast.
-      toastIdRef.current = toast.error(t("app.api_unreachable"), {
+      toastIdRef.current = toast.info(t("app.api_unreachable"), {
         id: toastIdRef.current,
-        duration: Infinity,
+        duration: 5000,
         closeButton: true,
       })
     } else if (toastIdRef.current !== undefined) {

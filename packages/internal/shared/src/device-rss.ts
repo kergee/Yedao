@@ -70,7 +70,16 @@ export type DeviceSnapshot = {
   hidden?: HiddenEntry[]
 }
 export type RecentItem = Pick<DeviceItem, "id" | "title" | "description" | "published" | "url">
+export type NetworkService = "official" | "rss" | "hub" | "ai" | "other"
+export type NetworkMode = "auto" | "direct" | "proxy"
+export type NetworkSettings = { address: string } & Record<NetworkService, NetworkMode>
+export type NetworkReport = {
+  dns: string[]
+  reference: string[]
+  checks: { host: string; direct: string; proxy: string }[]
+}
 export type DeviceRequest =
+  | { type: "network"; settings?: NetworkSettings; diagnose?: boolean }
   | { type: "finishMigration"; ticket: string; commit: boolean }
   | { type: "recent" }
   | { type: "hubFallback"; url?: string }
@@ -97,12 +106,16 @@ export type DeviceRequest =
   | { type: "pause"; id: string; paused: boolean }
   | { type: "archivePreview"; id: string; path: string }
   | { type: "archive"; id: string; path: string | null }
+  | { type: "discover"; url: string }
   | { type: "probe"; url: string; publicOnly?: boolean }
   | { type: "replace"; id: string; url: string }
   | { type: "refresh"; id?: string; folder?: string }
   | { type: "remove"; id: string }
   | { type: "read" | "star"; ids: string[]; value: boolean }
 export type DeviceResult = {
+  network?: NetworkSettings
+  detected?: string
+  report?: NetworkReport
   client?: string
   ticket?: string
   recent?: RecentItem[]
@@ -114,6 +127,7 @@ export type DeviceResult = {
   backup?: string
   address?: string
   added?: boolean
+  feeds?: { url: string; title: string; first: string; count: number; subscribed: boolean }[]
   preview?: { title: string; count: number; latest: number | null; first: string }
   reason?: string
   error?: "duplicate" | "busy" | "hub" | "route" | "retry" | "failed" | "invalid"

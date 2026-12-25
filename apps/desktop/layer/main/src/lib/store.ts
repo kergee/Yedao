@@ -13,6 +13,7 @@ type StoreData = {
   eagleContextMenuEnabled?: boolean | null
   hubFallback?: string
   minimizeToTray?: boolean | null
+  network?: import("@follow/shared/device-rss").NetworkSettings
   proxy?: string | null
   qbittorrentSID?: string | null
   user?: string | null

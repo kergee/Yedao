@@ -1,98 +1,57 @@
+import type { NetworkSettings } from "@follow/shared/device-rss"
 import { session } from "electron"
-import { ProxyAgent, setGlobalDispatcher } from "undici"
-
-import { logger } from "../logger"
+import { configureNetwork, findProxy, normalizeNetwork, storedNetwork } from "../network"
 import { store } from "./store"
 
-// Sets up the proxy configuration for the app.
-//
-// See https://www.electronjs.org/docs/latest/api/session#sessetproxyconfig
-// for more information about the proxy API.
-//
-// The open-source project [poooi/poi](https://github.com/poooi/poi) is doing well in proxy configuration
-// refer the following files for more details:
-//
-// https://github.com/poooi/poi/blob/5741d0d02c0a08626dd53196b094223457014491/lib/proxy.ts#L36
-// https://github.com/poooi/poi/blob/5741d0d02c0a08626dd53196b094223457014491/views/components/settings/network/index.es
-
-export const setProxyConfig = (inputProxy: string) => {
-  const proxyUri = normalizeProxyUri(inputProxy)
-  if (!proxyUri) {
-    store.delete("proxy")
-    return false
-  }
-  store.set("proxy", proxyUri)
-  return true
+export function currentNetwork() {
+  return storedNetwork(store.get("network"), store.get("proxy"))
 }
 
-export const getProxyConfig = () => {
-  const proxyConfig = store.get("proxy")
-  if (!proxyConfig) {
-    return
+// Chromium handles renderer images, net.fetch, downloads and integrations.
+// DIRECT must come first: a failed connection can fall through to the proxy.
+export function browserRules(
+  mode: NetworkSettings["other"],
+  address: string,
+): Electron.ProxyConfig {
+  if (mode === "direct" || (!address && mode === "auto")) return { mode: "direct" }
+  // No detected listener in proxy-only mode: fail closed until detection succeeds.
+  const proxy = address || "http://127.0.0.1:1"
+  return {
+    mode: "fixed_servers",
+    proxyRules: mode === "auto" ? "direct://," + proxy : proxy,
+    proxyBypassRules:
+      "<local>;localhost;*.localhost;*.local;*.lan;*.internal;0.0.0.0/8;10.0.0.0/8;100.64.0.0/10;127.0.0.0/8;169.254.0.0/16;172.16.0.0/12;192.168.0.0/16;::1/128;fc00::/7;fe80::/10",
   }
-  const proxyUri = normalizeProxyUri(proxyConfig)
-  return proxyUri
 }
-
-const URL_SCHEME = new Set(["http:", "https:", "ftp:", "socks:", "socks4:", "socks5:"])
-
-const normalizeProxyUri = (userProxy: string) => {
-  if (!userProxy) {
-    return
-  }
-  // Only use the first proxy if there are multiple urls
-  const firstInput = userProxy.split(",")[0]!
-
-  try {
-    const proxyUrl = new URL(firstInput)
-    if (!URL_SCHEME.has(proxyUrl.protocol) || !proxyUrl.hostname) {
-      return
+let previous = ""
+let pending = Promise.resolve()
+export function applyNetwork(config: NetworkSettings) {
+  const task = pending.then(async () => {
+    const address = config.other === "direct" ? "" : await findProxy(config.address)
+    const rules = browserRules(config.other, address)
+    const key = JSON.stringify(rules)
+    if (key !== previous) {
+      await session.defaultSession.setProxy(rules)
+      previous = key
     }
-    // There are multiple ways to specify a proxy in Electron,
-    // but for security reasons, we only support simple proxy URLs for now.
-    return `${proxyUrl.protocol}//${proxyUrl.hostname}${proxyUrl.port ? `:${proxyUrl.port}` : ""}`
-  } catch {
-    return
-  }
-}
-
-const BYPASS_RULES = ["<local>"].join(";")
-
-export const updateProxy = () => {
-  const proxyUri = getProxyConfig()
-  if (!proxyUri) {
-    session.defaultSession.setProxy({
-      // Note that the system mode is different from setting no proxy configuration.
-      // In the latter case, Electron falls back to the system settings only if no command-line options influence the proxy configuration.
-      mode: "system",
-    })
-    return
-  }
-  const proxyRules = [
-    proxyUri,
-    // Failing over to using no proxy if the proxy is unavailable
-    "direct://",
-  ].join(",")
-
-  logger.log(`Loading proxy: ${proxyRules}`)
-  session.defaultSession.setProxy({
-    proxyRules,
-    proxyBypassRules: BYPASS_RULES,
+    configureNetwork(config)
   })
-
-  // https://github.com/nodejs/undici/issues/2224
-  // Error occurred in handler for 'setProxyConfig': InvalidArgumentError: Invalid URL protocol: the URL must start with `http:` or `https:`.
-  const { protocol } = new URL(proxyUri)
-  if (protocol !== "http:" && protocol !== "https:") {
-    // undici doesn't support socks proxy
-    logger.warn("undici only supports http and https proxy, skipping undici proxy setup")
-    return
+  pending = task.catch(() => {})
+  return task
+}
+export function updateProxy() {
+  const refresh = () => {
+    let config
+    try {
+      config = currentNetwork()
+    } catch {
+      config = normalizeNetwork()
+    }
+    void applyNetwork(config).catch(() => console.warn("Could not apply network settings"))
   }
-  // The app's own requests go through `net.fetch` and follow the session proxy above. Node's
-  // native fetch, still used by third-party code such as the readability package, knows
-  // nothing about it, so an explicit proxy is handed to undici as well; the system proxy
-  // cannot be, which is why those requests only follow a proxy set in the app.
-  // Refer to https://stackoverflow.com/a/76503362/14676508
-  const dispatcher = new ProxyAgent({ uri: new URL(proxyUri).toString() })
-  setGlobalDispatcher(dispatcher)
+  refresh()
+  // Re-detect when Clash starts after the reader, or switches its listening port.
+  setInterval(() => {
+    if (!store.get("network")?.address) refresh()
+  }, 30000).unref()
 }

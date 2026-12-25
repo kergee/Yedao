@@ -1,5 +1,4 @@
 import { createSettingAtom } from "@follow/atoms/helper/setting.js"
-import { IN_ELECTRON } from "@follow/shared/constants"
 import { defaultUISettings } from "@follow/shared/settings/defaults"
 import type { UISettings } from "@follow/shared/settings/interface"
 import { atom } from "jotai"
@@ -8,7 +7,6 @@ import { getDefaultLanguage } from "~/lib/language"
 import { DEFAULT_ACTION_ORDER } from "~/modules/customize-toolbar/constant"
 
 import { deviceAppearance } from "./device-preferences"
-import { hookEnhancedSettings } from "./general"
 
 export const createDefaultUISettings = (): UISettings => ({
   ...defaultUISettings,
@@ -20,14 +18,14 @@ export const createDefaultUISettings = (): UISettings => ({
 })
 
 const {
-  useSettingKey: useUISettingKeyInternal,
-  useSettingSelector: useUISettingSelectorInternal,
-  useSettingKeys: useUISettingKeysInternal,
+  useSettingKey: useUISettingKey,
+  useSettingSelector: useUISettingSelector,
+  useSettingKeys: useUISettingKeys,
   setSetting: setUISetting,
   clearSettings: clearUISettings,
   initializeDefaultSettings: initializeDefaultUISettings,
-  getSettings: getUISettingsInternal,
-  useSettingValue: useUISettingValueInternal,
+  getSettings: getUISettings,
+  useSettingValue: useUISettingValue,
   settingAtom: __uiSettingAtom,
 } = createSettingAtom("ui", createDefaultUISettings, deviceAppearance)
 
@@ -41,29 +39,6 @@ export const uiLocalOnlyKeys: (keyof UISettings)[] = [
   // "customCSS",
 ]
 
-export const enhancedUISettingKeys = new Set<keyof UISettings>([
-  ...(!IN_ELECTRON ? (["hideExtraBadge"] as const) : []),
-  "codeHighlightThemeLight",
-  "codeHighlightThemeDark",
-  "dateFormat",
-  "readerRenderInlineStyle",
-  "modalOverlay",
-  "reduceMotion",
-  "usePointerCursor",
-  "opaqueSidebar",
-])
-
-const [useUISettingKey, useUISettingSelector, useUISettingKeys, getUISettings, useUISettingValue] =
-  hookEnhancedSettings(
-    useUISettingKeyInternal,
-    useUISettingSelectorInternal,
-    useUISettingKeysInternal,
-    getUISettingsInternal,
-    useUISettingValueInternal,
-
-    enhancedUISettingKeys,
-    defaultUISettings,
-  )
 export {
   __uiSettingAtom,
   clearUISettings,

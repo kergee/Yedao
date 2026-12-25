@@ -5,7 +5,6 @@ import { IpcMethod, IpcService } from "electron-ipc-decorator"
 
 import { WindowManager } from "~/manager/window"
 
-import { setProxyConfig, updateProxy } from "../../lib/proxy"
 import { store } from "../../lib/store"
 import { getTrayConfig, setTrayConfig } from "../../lib/tray"
 
@@ -60,19 +59,6 @@ export class SettingService extends IpcService {
   @IpcMethod()
   setMinimizeToTray(minimize: boolean): boolean {
     return setTrayConfig(minimize)
-  }
-
-  @IpcMethod()
-  getProxyConfig() {
-    const proxy = store.get("proxy")
-    return proxy ?? undefined
-  }
-
-  @IpcMethod()
-  setProxyConfig(config: string) {
-    const result = setProxyConfig(config)
-    updateProxy()
-    return result
   }
 
   @IpcMethod()

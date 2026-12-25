@@ -6,7 +6,7 @@ import { promisify } from "node:util"
 import { env } from "@follow/shared/env.desktop"
 import { createAuthRequestOriginHeaders, createDesktopAPIHeaders } from "@follow/utils/headers"
 import PKG from "@pkg"
-import { net } from "electron"
+import { officialFetch } from "../network"
 import { join } from "pathe"
 
 import { WindowManager } from "~/manager/window"
@@ -151,7 +151,7 @@ const generateOneTimeTokenFromCurrentSession = async (): Promise<string | undefi
     return undefined
   }
 
-  const response = await net.fetch(`${env.VITE_API_URL}/better-auth/one-time-token/generate`, {
+  const response = await officialFetch(`${env.VITE_API_URL}/better-auth/one-time-token/generate`, {
     method: "GET",
     credentials: "omit",
     headers: getCliSyncRequestHeaders({
@@ -171,7 +171,7 @@ export const resolveSessionTokenFromOneTimeToken = async (
   oneTimeToken: string,
   signal?: AbortSignal,
 ): Promise<string | undefined> => {
-  const response = await net.fetch(`${env.VITE_API_URL}/better-auth/one-time-token/apply`, {
+  const response = await officialFetch(`${env.VITE_API_URL}/better-auth/one-time-token/apply`, {
     signal,
     redirect: "error",
     method: "POST",

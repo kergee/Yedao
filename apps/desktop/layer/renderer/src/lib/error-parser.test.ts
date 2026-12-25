@@ -100,6 +100,12 @@ describe("a request that got no answer", () => {
     ["Safari", new TypeError("Load failed")],
     ["Firefox", new TypeError("NetworkError when attempting to fetch resource.")],
     [
+      "Electron discovery timeout",
+      new Error(
+        "Error invoking remote method 'auth.fetchWithAuth': Error: net::ERR_CONNECTION_TIMED_OUT",
+      ),
+    ],
+    [
       "the main process",
       new Error("Error invoking remote method 'fetch': TypeError: fetch failed"),
     ],

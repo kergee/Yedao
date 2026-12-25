@@ -18,7 +18,7 @@ import { presentUpgradeRequired } from "~/modules/plan-upgrade/present-upgrade"
 // How fetch fails when no answer came back, offline or with the API down: each browser words it
 // its own way, and a request the main process made for the window comes back as "fetch failed"
 const CONNECTION_FAILURE_MESSAGE =
-  /^(?:failed to fetch|load failed|networkerror when attempting to fetch resource\.?)$|\bfetch failed\b/iu
+  /^(?:failed to fetch|load failed|networkerror when attempting to fetch resource\.?)$|\bfetch failed\b|net::ERR_(?:CONNECTION_[A-Z_]+|TIMED_OUT|NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|NETWORK_CHANGED)\b/iu
 
 /** The request got no answer at all, so the browser's own wording would say nothing useful */
 export const isConnectionFailure = (error: Error) =>
@@ -171,7 +171,7 @@ export const toastFetchError = (
   }
 
   if (isConnectionFailure(error)) {
-    // The notice of an unreachable server says the same and stays until it answers again
+    // The connection provider already announces outages for background requests.
     if (!_title && getApiUnreachable()) return
     message = t("common:app.api_unreachable")
   }

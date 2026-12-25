@@ -22,6 +22,7 @@ import { OfflinePhotos } from "./offline-photos"
 import { archiveURL, canonicalLink, fetchArchive, fetchPost } from "./rss-archive"
 import { articleLink, articleMarkup, escapeHTML, webURL } from "./rss-content"
 import { downloadText, FeedBackoff, parseFeed } from "./rss-parser"
+import { discoverLocal } from "./rss-discovery"
 import { compileRules } from "./rss-rules"
 
 const blocked = new BlockList()
@@ -574,6 +575,13 @@ export class RssDatabase {
       return Promise.resolve({})
     }
     if (req.type === "archive" || req.type === "archivePreview") return this.archiveSettings(req)
+    if (req.type === "discover")
+      return discoverLocal(
+        req.url,
+        this.download,
+        this.abort.signal,
+        (url) => !!this.db.prepare("SELECT id FROM sources WHERE id=?").get(feedKey(url)),
+      )
     if (req.type === "probe") return this.probe(req.url, req.publicOnly)
     if (req.type === "pause") {
       this.db
