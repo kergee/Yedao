@@ -50,6 +50,7 @@ async function interests(signal: AbortSignal) {
       JSON.stringify(profile),
       true,
       signal,
+      "suggestions",
     ),
   )
 }

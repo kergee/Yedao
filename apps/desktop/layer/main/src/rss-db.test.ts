@@ -605,7 +605,10 @@ describe("on-device automation", () => {
     await db.handle({ type: "star", ids: [id], value: false })
     await db.handle({ type: "refresh" })
     expect(db.snapshot().items.filter((i) => i.star)).toHaveLength(1)
-    expect((await db.handle({ type: "job", id })).job).toMatchObject({ summary: 1, translation: 1 })
+    expect((await db.handle({ type: "job", id })).job).toMatchObject({
+      summary: 1,
+      translation: 1,
+    })
     await db.handle({ type: "saveRules", rules: "[]" })
     expect((await db.handle({ type: "job", id })).job).toBeUndefined()
   })
@@ -734,4 +737,65 @@ it("uses only explicitly configured origins for public RSSHub routes", async () 
     ),
   ).rejects.toThrow()
   expect(direct).toHaveBeenCalledTimes(1)
+})
+
+describe("local OPML", () => {
+  it("flags moved sites without grouping other feeds from the same host", async () => {
+    const { db, download } = create()
+    const xml =
+      '<opml><body><outline title="Current" xmlUrl="https://new.example/rss"/></body></opml>'
+    await db.handle({ type: "opml", xml, selected: [0] })
+    const result = await db.handle({
+      type: "opml",
+      xml: `<opml><body>
+      <outline title="Prior" xmlUrl="http://old.example/rss" htmlUrl="https://new.example/"/>
+      <outline title="Another" xmlUrl="https://new.example/news" htmlUrl="https://new.example/"/>
+      <outline title="Unrelated" xmlUrl="https://other.example/rss" htmlUrl="https://new.example/different/"/>
+    </body></opml>`,
+    })
+    expect(result.opml?.map((row) => row.status)).toEqual(["possible", "new", "new"])
+    expect(result.opml?.[0]?.match).toBe("Current")
+    expect(download).not.toHaveBeenCalled()
+  })
+  const xml = `<opml version="2.0"><body><outline text="Tech"><outline title="Tools">
+    <outline text="First &amp; second" xmlUrl="https://example.org/feed#anchor"/>
+    <outline xmlUrl="https://example.org/feed"/>
+    <outline xmlUrl="http://example.org/feed/"/>
+    <outline xmlUrl="https://user:pass@example.org/"/>
+    <outline xmlUrl="https://other.example.org/feed?key=secret&amp;b=1"/>
+    <outline xmlUrl="rsshub://github/repos/abc"/>
+  </outline></outline></body></opml>`
+  const req = { type: "opml" as const, xml }
+  it("previews offline, hides secrets and imports only checked rows, preserving folders and existing state", async () => {
+    const { db, download } = create()
+    const preview = (await db.handle(req)).opml!
+    expect(preview.map((r) => r.status)).toEqual([
+      "new",
+      "duplicate",
+      "possible",
+      "invalid",
+      "new",
+      "new",
+    ])
+    expect(JSON.stringify(preview)).not.toMatch(/secret|pass/)
+    expect(db.snapshot().feeds).toHaveLength(0)
+    expect(await db.handle({ ...req, selected: [0, 1, 3, 4, 5] })).toEqual({ imported: 3 })
+    const first = db.snapshot().feeds.find((f) => f.title === "First & second")!
+    expect(first).toMatchObject({ category: "Tech / Tools", manualFolder: 1, checked: 0 })
+    await db.handle({ type: "renameFeed", id: first.id, title: "Custom" })
+    expect((await db.handle(req)).opml?.[0]?.status).toBe("existing")
+    expect(await db.handle({ ...req, selected: [0, 4, 5] })).toEqual({ imported: 0 })
+    expect(db.snapshot().feeds.find((f) => f.id === first.id)?.title).toBe("Custom")
+    expect(download).not.toHaveBeenCalled()
+    await db.handle({ type: "refresh", id: first.id })
+    expect(db.snapshot().items.length).toBeGreaterThan(0)
+  })
+  it("rejects unsafe or broken files and invalid selections without partial writes", async () => {
+    const { db } = create()
+    for (const bad of ["<opml/>", xml.slice(0, -3), "<!DOCTYPE opml>" + xml]) {
+      expect(await db.handle({ ...req, xml: bad, selected: [0] })).toEqual({ error: "invalid" })
+    }
+    expect(await db.handle({ ...req, selected: [0, 8] })).toEqual({ error: "invalid" })
+    expect(db.snapshot().feeds).toHaveLength(0)
+  })
 })

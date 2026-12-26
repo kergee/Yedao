@@ -5,7 +5,7 @@ import {
   expandIds,
   folderId,
   groupFeeds,
-  keepManualFolders,
+  prepareOrganization,
   organizeFeeds,
   sampleFeeds,
 } from "./smart-folders"
@@ -20,13 +20,6 @@ const items = Array.from({ length: 30 }, (_, i) => ({
   description: "private",
 })) as DeviceItem[]
 describe("smart folders", () => {
-  it("keeps manual choices in a new model preview without freezing other sources", () => {
-    const plan = feeds.map((f) => ({ id: f.id, folder: "AI", topic: "topic" }))
-    const next = keepManualFolders([{ ...feeds[0]!, manualFolder: 1 }, ...feeds.slice(1)], plan)
-    expect(next.map((f) => f.folder)).toEqual(["Mixed", "AI", "AI"])
-    expect(next[0]?.manual).toBe(true)
-    expect(plan[0]?.folder).toBe("AI")
-  })
   it("samples the archive without raw addresses, descriptions or duplicate headlines", () => {
     const data = sampleFeeds(feeds, [...items, ...items])
     expect(data[0]?.[2]).toHaveLength(12)
@@ -41,27 +34,97 @@ describe("smart folders", () => {
     expect(expandIds(feeds, [folderId("")]).has("rss-f3")).toBe(true)
     expect(expandIds(feeds, ["rss-f1"]).has("rss-f2")).toBe(false)
   })
-  it("groups summaries from all batches in one request", async () => {
-    const many = Array.from({ length: 25 }, (_, i) => ({ ...feeds[0]!, id: String(i) }))
+  const articles = feeds.map((f) => ({ feedId: f.id, title: "Recent title" })) as DeviceItem[]
+  it("skips fixed and empty sources, with the option to reclassify imported groups", async () => {
+    const pinned = [{ ...feeds[0]!, manualFolder: 1 }, ...feeds.slice(1)]
+    const input = prepareOrganization(pinned, articles.slice(0, 2))
+    expect(input.samples).toEqual([[0, "B", ["Recent title"]]])
+    expect(prepareOrganization(pinned, articles.slice(0, 2), false).samples).toHaveLength(2)
+    expect(prepareOrganization(pinned, []).total).toBe(0)
     const ask = vi
       .fn()
-      .mockResolvedValueOnce(JSON.stringify(many.slice(0, 24).map((_, i) => [i, "science"])))
-      .mockResolvedValueOnce('[[24,"?"]]')
-      .mockResolvedValueOnce(JSON.stringify([["Science", many.slice(0, 24).map((_, i) => i)]]))
-    const plan = await organizeFeeds(many, [], "en", ask, vi.fn())
-    expect(plan).toHaveLength(25)
-    expect(plan[24]?.folder).toBe("")
-    expect(ask).toHaveBeenCalledTimes(3)
-    expect(JSON.parse(ask.mock.calls[2]![1])).toHaveLength(24)
+      .mockResolvedValueOnce('[[0,"Science"]]')
+      .mockResolvedValueOnce('[["Books",[0]]]')
+    const { plan } = await organizeFeeds(input, "en", ask, vi.fn())
+    expect(plan).toHaveLength(3)
+    expect(plan.find((a) => a.id === "rss-f1")).toMatchObject({ folder: "Mixed", manual: true })
+    expect(plan.find((a) => a.id === "rss-f2")).toMatchObject({ folder: "Books" })
+    expect(plan.find((a) => a.id === "rss-f3")).toMatchObject({ folder: "" })
   })
-  it.each(['[["A",[0,0,2]]]', '[["A",[0,1]]]', '[["A",[0,1,3]]]', "bad"])(
-    "rejects an invalid partition %s",
+
+  it("handles a large library and reuses valid batches on retry in the same session", async () => {
+    const many = Array.from({ length: 145 }, (_, i) => ({
+      ...feeds[0]!,
+      id: String(i),
+      manualFolder: i < 65 ? 1 : 0,
+    }))
+    const articles = many
+      .slice(0, 137)
+      .map((f) => ({ feedId: f.id, title: "Topic" })) as DeviceItem[]
+    const input = prepareOrganization(many, articles)
+    expect(input.total).toBe(4)
+    const saved = new Map()
+    const progress = vi.fn()
+    let fail = true
+    const ask = vi.fn(async (_prompt: string, data: string) => {
+      const arr = JSON.parse(data) as [number, string, string[]?][]
+      if (arr[0]!.length === 2) {
+        if (fail) throw new Error("HTTP 429")
+        return JSON.stringify({ folders: [{ name: "Books", ids: arr.map(([i]) => String(i)) }] })
+      }
+      return (
+        "<think>...</think>\n```json\n" +
+        JSON.stringify({ topics: arr.map(([i]) => ({ index: String(i), topic: "books" })) }) +
+        "\n```"
+      )
+    })
+    await expect(organizeFeeds(input, "en", ask, progress, saved)).rejects.toThrow("HTTP 429")
+    fail = false
+    const { plan, review } = await organizeFeeds(input, "en", ask, progress, saved)
+    expect(progress.mock.calls.flat()).toEqual([1, 2, 3, 4, 4])
+    expect(ask).toHaveBeenCalledTimes(5)
+    expect(review.size).toBe(0)
+    expect(new Set(plan.map((a) => a.id)).size).toBe(145)
+    expect(plan.filter((a) => a.folder === "Books")).toHaveLength(72)
+    expect(plan.filter((a) => a.manual)).toHaveLength(65)
+  })
+
+  it("keeps missing, uncertain and conflicting assignments for manual review", async () => {
+    const input = prepareOrganization(feeds, articles)
+    const ask = vi
+      .fn()
+      .mockResolvedValueOnce('[[0,"X"],["1","Y"],["2","Z"]]')
+      .mockResolvedValueOnce('[["A",["0",2]],["B",[0]]]')
+    const { plan, review } = await organizeFeeds(input, "en", ask, vi.fn())
+    expect(review).toEqual(new Set(["rss-f1", "rss-f2"]))
+    expect(plan.map((a) => a.folder)).toEqual(["Mixed", "Mixed", "A"])
+    const incomplete = vi
+      .fn()
+      .mockResolvedValueOnce('[[0,"?"],[2,"X"]]')
+      .mockResolvedValueOnce('[["AI",[2,2]]]')
+    const next = await organizeFeeds(input, "en", incomplete, vi.fn())
+    expect(next.review).toEqual(review)
+    expect(next.plan.map((a) => a.folder)).toEqual(["Mixed", "Mixed", "AI"])
+  })
+
+  it.each(['[["A",[0,1,3]]]', '[["A",[1.5]]]', '[["A",[""]]]', '[["A",[]]]', "bad"])(
+    "rejects an untrustworthy result %s",
     async (text) => {
       const ask = vi
         .fn()
         .mockResolvedValueOnce('[[0,"X"],[1,"Y"],[2,"Z"]]')
         .mockResolvedValueOnce(text)
-      await expect(organizeFeeds(feeds, items, "en", ask, vi.fn())).rejects.toThrow()
+      await expect(
+        organizeFeeds(prepareOrganization(feeds, articles), "en", ask, vi.fn()),
+      ).rejects.toThrow()
     },
   )
+  it("does not keep invalid or empty results for the next attempt", async () => {
+    const input = prepareOrganization(feeds, articles)
+    const saved = new Map()
+    const ask = vi.fn().mockResolvedValueOnce("not json").mockResolvedValueOnce('[[0,"?"]]')
+    await expect(organizeFeeds(input, "en", ask, vi.fn(), saved)).rejects.toThrow("format")
+    await expect(organizeFeeds(input, "en", ask, vi.fn(), saved)).rejects.toThrow("empty")
+    expect(saved.size).toBe(0)
+  })
 })

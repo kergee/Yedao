@@ -80,6 +80,7 @@ export async function rankTimeline(ids: string[], rules: SpotlightRule[], signal
       JSON.stringify(input),
       true,
       signal,
+      "ranking",
     )
     return { ids: applyRanking(rows, answer), fallback: false }
   } catch {

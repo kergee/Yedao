@@ -1,3 +1,4 @@
+import type { UsageFeature } from "@follow/shared/byok-usage"
 import { t } from "i18next"
 
 import { byokRequest, useDesktopByok } from "./desktop-byok"
@@ -7,6 +8,7 @@ export async function generate(
   content: string,
   cache = true,
   signal?: AbortSignal,
+  feature: UsageFeature = "other",
 ) {
   const { enabled, model, url, active } = useDesktopByok.getState()
   if (!enabled || !model) throw new Error(t("byok.providers.empty.description", { ns: "ai" }))
@@ -21,6 +23,7 @@ export async function generate(
       model,
       url,
       cache,
+      feature,
       messages: [
         {
           role: "system",
@@ -33,7 +36,9 @@ export async function generate(
     })
     signal?.throwIfAborted()
     if (!result.text)
-      throw new Error(`${t("byok.device.failed", { ns: "ai" })} (${result.error ?? "empty"})`)
+      throw new Error(`${t("byok.device.failed", { ns: "ai" })} (${result.error ?? "empty"})`, {
+        cause: result.error ?? "empty",
+      })
     return result.text.trim()
   } finally {
     signal?.removeEventListener("abort", stop)

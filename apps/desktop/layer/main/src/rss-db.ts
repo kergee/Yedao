@@ -24,6 +24,7 @@ import { archiveURL, canonicalLink, fetchArchive, fetchPost } from "./rss-archiv
 import { articleLink, articleMarkup, escapeHTML, webURL } from "./rss-content"
 import { downloadText, FeedBackoff, parseFeed } from "./rss-parser"
 import { discoverLocal } from "./rss-discovery"
+import { parseOpml } from "./rss-opml"
 import { compileRules } from "./rss-rules"
 
 const blocked = new BlockList()
@@ -446,7 +447,80 @@ export class RssDatabase {
     return { id, added: !existing }
   }
 
+  private importOpml({ xml, selected }: Extract<DeviceRequest, { type: "opml" }>): DeviceResult {
+    const known = this.db
+      .prepare("SELECT endpoint,title FROM sources")
+      .all()
+      .map((row) => ({
+        url: new URL(this.protector.decryptString(Buffer.from(row.endpoint as Uint8Array))),
+        title: String(row.title ?? ""),
+      }))
+    let parsed
+    try {
+      parsed = parseOpml(xml, known, sourceURL)
+    } catch {
+      return { error: "invalid" }
+    }
+    const { rows, urls } = parsed
+    if (selected === undefined) return { opml: rows }
+    if (
+      !Array.isArray(selected) ||
+      selected.length > rows.length ||
+      selected.some((i) => !Number.isInteger(i) || i < 0 || i >= rows.length)
+    )
+      return { error: "invalid" }
+
+    // Recheck the current library at commit. Store even temporarily unreachable feeds,
+    // then let the regular refresh queue do the network work after the transaction.
+    const indexes = new Set(selected)
+    const insert = this.db.prepare(
+      "INSERT INTO sources(id,endpoint,home,title,view,checked,failed,due,etag,modified) VALUES (?,?,?,?,0,0,0,?,'','') ON CONFLICT(id) DO NOTHING",
+    )
+    const health = this.db.prepare("INSERT INTO feed_health(feed) VALUES (?)")
+    const meta = this.db.prepare(
+      "INSERT INTO source_meta(sourceId,category,siteHost) VALUES (?,?,?)",
+    )
+    const assign = this.db.prepare(
+      "INSERT INTO smart_folders(source,folder,topic,position,manual) VALUES(?,?,'',?,1)",
+    )
+    const positions = new Map(
+      this.db
+        .prepare("SELECT folder,min(position) AS pos FROM smart_folders GROUP BY folder")
+        .all()
+        .map((r) => [String(r.folder), Number(r.pos)] as const),
+    )
+    let next =
+      Number(
+        this.db.prepare("SELECT coalesce(max(position),-1) AS pos FROM smart_folders").get()?.pos,
+      ) + 1
+    let imported = 0
+    const now = Date.now()
+    this.atomic(() => {
+      for (const [index, row] of rows.entries()) {
+        if (!indexes.has(index) || (row.status !== "new" && row.status !== "possible")) continue
+        const url = urls[index]!
+        const id = feedKey(url)
+        const home = url.protocol === "rsshub:" ? "rsshub://" + url.hostname : url.origin
+        if (
+          !insert.run(id, this.protector.encryptString(url.href), home, row.title, now + imported)
+            .changes
+        )
+          continue
+        health.run(id)
+        meta.run(id, row.folder || null, url.hostname)
+        if (row.folder) {
+          if (!positions.has(row.folder)) positions.set(row.folder, next++)
+          assign.run(id, row.folder, positions.get(row.folder)!)
+        }
+        imported++
+      }
+    })
+    if (imported) this.notify()
+    return { imported }
+  }
+
   handle(req: DeviceRequest): Promise<DeviceResult> {
+    if (req.type === "opml") return Promise.resolve(this.importOpml(req))
     if (req.type === "saveArticle") {
       let result: DeviceResult = {}
       this.atomic(() => {

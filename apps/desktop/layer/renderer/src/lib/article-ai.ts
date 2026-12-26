@@ -95,6 +95,7 @@ function deviceSummaryQuery(
             `${title || ""}\n${chunk}`,
             true,
             signal,
+            "summary",
           ),
         )
       }
@@ -156,6 +157,7 @@ export async function translateArticle(
       JSON.stringify(batch.map((b) => b.text)),
       true,
       signal,
+      "translation",
     )
     const parsed: unknown = JSON.parse(answer.replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ""))
     if (
@@ -206,6 +208,7 @@ function deviceTranslationQuery(
             title,
             true,
             signal,
+            "translation",
           )
         : null
       const translated = await translateArticle(

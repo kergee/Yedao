@@ -1,3 +1,5 @@
+import type { CompletionUsage } from "./byok-usage"
+import { tokenCounts } from "./byok-usage"
 import { aiFetch } from "./network"
 export type Profile = {
   url: string
@@ -45,6 +47,7 @@ export async function complete(
   signal: AbortSignal,
   emit?: (text: string) => void,
   test = false,
+  onUsage?: (usage: CompletionUsage) => void,
 ) {
   if (
     !config.enabled ||
@@ -57,21 +60,34 @@ export async function complete(
     JSON.stringify(messages).length > 180000
   )
     throw new Error("request")
-  const response = await aiFetch(`${config.url}/chat/completions`, {
-    method: "POST",
-    redirect: "error",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}),
-    },
-    body: JSON.stringify({
-      model: config.model,
-      messages,
-      stream: !!emit,
-      ...(test ? { max_tokens: 128 } : {}),
-    }),
-  })
+  const request = (includeUsage: boolean) =>
+    aiFetch(`${config.url}/chat/completions`, {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(config.key ? { Authorization: `Bearer ${config.key}` } : {}),
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages,
+        stream: !!emit,
+        ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
+        ...(test ? { max_tokens: 128 } : {}),
+      }),
+    })
+  const includeUsage = !!emit && !!onUsage
+  let response = await request(includeUsage)
+  // Some compatible APIs explicitly reject stream_options. Never replay a timeout,
+  // an accepted generation, a quota error or an unrelated rejection.
+  if (includeUsage && [400, 422].includes(response.status) && response.body) {
+    const detail = await bounded(new Response(response.body), 8192).catch(() => null)
+    if (!detail || !/stream_options|include_usage/i.test(detail.toString()))
+      throw new Error(`HTTP ${response.status}`)
+    signal.throwIfAborted()
+    response = await request(false)
+  }
   if (!response.ok) {
     await response.body?.cancel()
     throw new Error(`HTTP ${response.status}`)
@@ -79,9 +95,12 @@ export async function complete(
   if (!response.body) throw new Error("empty")
   let count = 0
   let output = ""
+  let usage: CompletionUsage
+  let completed = false
   const consume = (raw: string) => {
     const parsed = JSON.parse(raw)
     if (parsed.error) throw new Error("provider")
+    usage = tokenCounts(parsed.usage) ?? usage
     const first = parsed.choices?.[0]
     const text = first?.delta?.content ?? first?.message?.content
     if (typeof text === "string" && text) {
@@ -119,8 +138,10 @@ export async function complete(
     }
     if (!sse) consume(buffer)
     if (!count) throw new Error("empty")
+    completed = true
     return output
   } finally {
+    if (completed || usage) onUsage?.(usage)
     await reader.cancel().catch(() => {})
   }
 }

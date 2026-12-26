@@ -10,12 +10,14 @@ import {
   writeFileSync,
 } from "node:fs"
 
+import type { UsageFeature, UsagePeriod } from "@follow/shared/byok-usage"
 import type { BrowserWindow } from "electron"
 import { app, ipcMain, safeStorage } from "electron"
 import { join } from "pathe"
 
 import type { Profile, Turn } from "./byok-api"
 import { complete, listModels, profile, synthesize, transcribe } from "./byok-api"
+import { UsageLedger } from "./byok-usage"
 
 export type Device = {
   enabled: boolean
@@ -23,6 +25,7 @@ export type Device = {
   providers: (Profile & { provider: string })[]
 }
 type Request =
+  | { type: "usage"; period: UsagePeriod }
   | { type: "status" | "disable" | "enable" }
   | { type: "delete" | "select"; provider: string }
   | { type: "save" | "test" | "models"; input: Profile; provider: string }
@@ -31,6 +34,7 @@ type Request =
       audio?: Uint8Array
       format?: string
       cache?: boolean
+      feature?: UsageFeature
       provider: string
       id: string
       messages: Turn[]
@@ -60,6 +64,8 @@ export function providerStorage() {
 }
 export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
   const { read, store } = providerStorage()
+  const ledger = new UsageLedger(join(app.getPath("userData"), "byok-usage.sqlite"))
+  app.once("will-quit", () => ledger.close())
   ipcMain.handle("desktop-byok", async (event, req: Request) => {
     const frame = event.senderFrame
     if (
@@ -70,6 +76,7 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
     )
       return { error: "access" }
     try {
+      if (req.type === "usage") return { usage: ledger.read(req.period) }
       if (req.type === "abort") {
         pending.get(req.id)?.abort()
         return {}
@@ -110,6 +117,7 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
             AbortSignal.timeout(30000),
             undefined,
             true,
+            (usage) => ledger.record(candidate.model, "test", usage),
           )
           return { ok: true }
         }
@@ -156,7 +164,9 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
                 /* Regenerate unreadable cache entries. */
               }
             }
-            const text = await complete(config, req.messages, signal)
+            const text = await complete(config, req.messages, signal, undefined, false, (usage) =>
+              ledger.record(config.model, req.feature ?? "other", usage),
+            )
             if (req.cache && text.length < 250000 && safeStorage.isEncryptionAvailable()) {
               try {
                 mkdirSync(cache, { recursive: true })
@@ -180,6 +190,8 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
             req.messages,
             AbortSignal.any([controller.signal, AbortSignal.timeout(150000)]),
             (text) => frame.send("desktop-byok-delta", req.id, text),
+            false,
+            (usage) => ledger.record(config.model, "chat", usage),
           )
           return { ok: true }
         } finally {
@@ -206,9 +218,12 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
     } catch (error) {
       const message = error instanceof Error ? error.message : ""
       return {
-        error: /^(?:HTTP \d{3}|key|model|url|empty|request|storage)$/.test(message)
-          ? message
-          : "failed",
+        error:
+          error instanceof Error && error.name === "TimeoutError"
+            ? "timeout"
+            : /^(?:HTTP \d{3}|key|model|url|empty|request|storage)$/.test(message)
+              ? message
+              : "failed",
       }
     }
   })

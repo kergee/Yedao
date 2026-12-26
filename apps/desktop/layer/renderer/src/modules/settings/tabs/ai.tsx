@@ -14,6 +14,7 @@ import { PersonalizePromptSection } from "./ai/PersonalizePromptSection"
 import { AIShortcutsSection } from "./ai/shortcuts/AIShortcutsSection"
 import { TaskSchedulingSection } from "./ai/tasks"
 import { UsageAnalysisSection } from "./ai/usage"
+import { LocalTokenUsage } from "./ai/usage/LocalTokenUsage"
 
 const SettingBuilder = createSettingBuilder(useAISettingValue)
 const defineSettingItem = createDefineSettingItem("ai", useAISettingValue, setAISetting)
@@ -87,6 +88,9 @@ export const SettingAI = () => {
             value: t("byok.title"),
           },
           ByokSection,
+          ...(window.electron
+            ? [{ type: "title" as const, value: t("tokens.title") }, LocalTokenUsage]
+            : []),
 
           ...(cloud
             ? [

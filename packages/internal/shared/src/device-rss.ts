@@ -88,7 +88,16 @@ export type AlertRecord = {
 }
 export type AlertPanel = { settings: AlertSettings; history: AlertRecord[]; supported: boolean }
 
+export type OpmlRow = {
+  title: string
+  address: string
+  folder: string
+  status: "new" | "existing" | "duplicate" | "possible" | "invalid"
+  match?: string
+}
+
 export type DeviceRequest =
+  | { type: "opml"; xml: string; selected?: number[] }
   | { type: "alerts"; operation: "read" | "test" | "clear" }
   | { type: "alerts"; operation: "save"; settings: AlertSettings }
   | { type: "network"; settings?: NetworkSettings; diagnose?: boolean }
@@ -125,6 +134,8 @@ export type DeviceRequest =
   | { type: "remove"; id: string }
   | { type: "read" | "star"; ids: string[]; value: boolean }
 export type DeviceResult = {
+  opml?: OpmlRow[]
+  imported?: number
   alerts?: AlertPanel
   network?: NetworkSettings
   detected?: string

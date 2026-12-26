@@ -8,25 +8,35 @@ import {
   FormItem,
   FormMessage,
 } from "@follow/components/ui/form/index.jsx"
+import { IN_ELECTRON } from "@follow/shared/constants"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation } from "@tanstack/react-query"
 import i18next from "i18next"
 import { Fragment } from "react"
 import { useForm } from "react-hook-form"
 import { Trans, useTranslation } from "react-i18next"
+import { toast } from "sonner"
 import { z } from "zod"
 
 import { Media } from "~/components/ui/media/Media"
 import { useModalStack } from "~/components/ui/modal/stacked/hooks"
 import { followClient } from "~/lib/api-client"
+import { deviceRequest } from "~/lib/device-rule-settings"
 import { toastFetchError } from "~/lib/error-parser"
 
+import { LocalOpmlSelection } from "./LocalOpmlSelection"
 import { OpmlSelectionModal } from "./OpmlSelectionModal"
 
 const parseOpmlFile = async (file: File) => {
+  if (IN_ELECTRON) {
+    const xml = await file.text()
+    const { opml } = await deviceRequest({ type: "opml", xml })
+    if (!opml) throw new Error("opml")
+    return { local: true as const, xml, rows: opml }
+  }
   const data = await followClient.api.subscriptions.parseOpml(await file.arrayBuffer())
 
-  return data.data
+  return { local: false as const, data: data.data }
 }
 
 // Messages are resolved at validation time so they follow the current language.
@@ -36,7 +46,7 @@ const formSchema = z.object({
     .refine((file) => file.size < 500_000, {
       error: () => i18next.t("discover.import.file_too_large"),
     })
-    .refine((file) => file.name.endsWith(".opml") || file.name.endsWith(".xml"), {
+    .refine((file) => /\.(opml|xml)$/i.test(file.name), {
       error: () => i18next.t("discover.import.invalid_file_type"),
     }),
 })
@@ -51,7 +61,10 @@ export function DiscoverImport() {
   const parseOpmlMutation = useMutation({
     mutationFn: parseOpmlFile,
     async onError(err) {
-      // The server only answers with what its parser said, so say what failed first
+      if (IN_ELECTRON) {
+        toast.error(t("discover.import.parse_failed"))
+        return
+      }
       toastFetchError(err, { title: t("discover.import.parse_failed") })
     },
   })
@@ -61,7 +74,16 @@ export function DiscoverImport() {
       onSuccess: (parsedData) => {
         present({
           title: t("discover.import.preview_opml_content"),
-          content: () => <OpmlSelectionModal file={values.file} parsedData={parsedData} />,
+          content: () =>
+            parsedData.local ? (
+              <LocalOpmlSelection
+                xml={parsedData.xml}
+                rows={parsedData.rows}
+                onImported={() => form.reset()}
+              />
+            ) : (
+              <OpmlSelectionModal file={values.file} parsedData={parsedData.data} />
+            ),
           clickOutsideToDismiss: false,
           modalClassName: "max-w-2xl w-full h-[80vh]",
           modalContentClassName: "flex flex-col h-full",
@@ -170,7 +192,9 @@ export function DiscoverImport() {
         </CollapseCssGroup>
       </div>
 
-      <div className="mb-4 font-medium">2. {t("discover.import.opml_step2")}</div>
+      <div className="mb-4 font-medium">
+        2. {IN_ELECTRON ? t("discover.import.local_title") : t("discover.import.opml_step2")}
+      </div>
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="w-full space-y-8">
           <FormField
@@ -209,7 +233,7 @@ export function DiscoverImport() {
               disabled={!form.formState.dirtyFields.file}
               isLoading={parseOpmlMutation.isPending}
             >
-              {t("words.import")}
+              {IN_ELECTRON ? t("discover.preview") : t("words.import")}
             </Button>
           </div>
         </form>

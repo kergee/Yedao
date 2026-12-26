@@ -1,3 +1,4 @@
+import type { UsageRow } from "@follow/shared/byok-usage"
 import { create } from "zustand"
 
 export type DeviceProfile = {
@@ -11,6 +12,7 @@ export type DeviceProfile = {
   hasKey: boolean
 }
 type Status = {
+  usage?: { rows: UsageRow[]; missed: boolean }
   text?: string
   models?: string[]
   audio?: Uint8Array

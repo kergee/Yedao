@@ -109,6 +109,8 @@ export async function runTask(id: string, scheduled = false) {
       }\nUse the supplied recent articles if relevant. Do not invent unavailable information.`,
       content || "No recent articles available.",
       false,
+      undefined,
+      "task",
     )
     patch({ running: false, result: result.slice(0, 40000) })
   } catch (e) {
