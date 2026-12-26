@@ -62,6 +62,7 @@ function hydrate({
       id: i.id,
       guid: i.id,
       title: i.title,
+      author: i.author || undefined,
       url: i.url,
       feedId: i.feedId,
       description: i.description,

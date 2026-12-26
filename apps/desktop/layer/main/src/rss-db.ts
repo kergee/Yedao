@@ -12,6 +12,7 @@ import type {
   HiddenEntry,
   LocalArticle,
   SavedArticle,
+  WebClip,
 } from "@follow/shared/device-rss"
 import { publicHubRoute } from "@follow/shared/device-rss"
 import { parseHTML } from "linkedom"
@@ -26,6 +27,7 @@ import { downloadText, FeedBackoff, parseFeed } from "./rss-parser"
 import { discoverLocal } from "./rss-discovery"
 import { parseOpml } from "./rss-opml"
 import { compileRules } from "./rss-rules"
+import { cleanClipContent, clipId, clipKey, previewClip } from "./web-clip"
 
 const blocked = new BlockList()
 for (const [ip, bits] of [
@@ -132,6 +134,29 @@ export class RssDatabase {
     this.rulesReadable = true
     this.photos.schedule()
   }
+  // Include hidden and archived favorites even when they are absent from the timeline.
+  htmlEntries(id?: string) {
+    return this.db
+      .prepare(
+        `SELECT i.id,i.title,i.url,i.published,i.author,coalesce(s.title,arch.title,'') AS source,
+        coalesce(sf.folder,'') AS folder FROM items i
+        LEFT JOIN sources s ON i.feedId=s.id
+        LEFT JOIN archived_names arch ON i.feedId=arch.id
+        LEFT JOIN smart_folders sf ON i.feedId=sf.source
+        WHERE ${id === undefined ? "i.star>0" : "i.id=?"}
+        ORDER BY sf.position IS NULL,sf.position,i.published DESC,i.id`,
+      )
+      .all(...(id === undefined ? [] : [id])) as import("@follow/shared/device-rss").HtmlArticle[]
+  }
+
+  htmlBody(id: string) {
+    const row = this.db
+      .prepare("SELECT coalesce(nullif(body,''),description,'') AS body FROM items WHERE id=?")
+      .get(id)
+    if (!row) throw new Error("missing article")
+    return String(row.body)
+  }
+
   private recent(): DeviceResult {
     // Local subscriptions are independent of the signed-in account and renderer cache.
     const recent = this.db
@@ -238,6 +263,14 @@ export class RssDatabase {
     ) {
       this.db.exec("ALTER TABLE items ADD COLUMN hiddenAt INTEGER")
     }
+    if (
+      !this.db
+        .prepare("PRAGMA table_info(items)")
+        .all()
+        .some((c) => c.name === "author")
+    ) {
+      this.db.exec("ALTER TABLE items ADD COLUMN author TEXT")
+    }
     this.db.exec(
       "CREATE INDEX IF NOT EXISTS recent_visible ON items(published DESC,id) WHERE hiddenAt IS NULL;",
     )
@@ -295,7 +328,7 @@ export class RssDatabase {
       .all() as DeviceFeed[]
     const items = this.db
       .prepare(
-        `SELECT id,feedId,title,url,description,published,added,read,star,summary,translation
+        `SELECT id,feedId,title,url,description,published,added,read,star,author,summary,translation
          FROM items LEFT JOIN (SELECT item,max(blocked) AS blocked,max(summary) AS summary,max(translation) AS translation FROM device_matches GROUP BY item) ON item=id
          WHERE hiddenAt IS NULL AND coalesce(blocked,0)=0 AND (star>0 OR feedId IN (SELECT id FROM sources)) ORDER BY published DESC,id`,
       )
@@ -352,6 +385,98 @@ export class RssDatabase {
     })
     this.notify()
     return {}
+  }
+
+  private findClip(value: string) {
+    const key = clipKey(value)
+    const u = new URL(value)
+    const prefix = u.origin + u.pathname.replace(/\/$/, "")
+    const rows = this.db
+      .prepare(
+        `SELECT id,url,star,hiddenAt,EXISTS(SELECT 1 FROM device_matches WHERE item=items.id AND blocked=1) AS blocked
+       FROM items WHERE substr(url,1,length(?))=? OR id=? ORDER BY star DESC,hiddenAt IS NOT NULL,added DESC`,
+      )
+      .iterate(prefix, prefix, "rss-" + clipId(value))
+    for (const row of rows) {
+      try {
+        if (clipKey(String(row.url)) === key) return row
+      } catch {
+        /* Ignore malformed URLs in older feeds. */
+      }
+    }
+    return undefined
+  }
+
+  private async saveClip(a: WebClip): Promise<DeviceResult> {
+    if (
+      !a ||
+      typeof a.content !== "string" ||
+      typeof a.title !== "string" ||
+      typeof a.source !== "string" ||
+      typeof a.url !== "string" ||
+      a.id !== clipId(a.url) ||
+      !Number.isFinite(a.published) ||
+      (a.author !== undefined && typeof a.author !== "string")
+    )
+      return { error: "invalid" }
+    const url = webURL(a.url)
+    const { content, text } = cleanClipContent(a.content, url.href)
+    const existing = this.findClip(a.url)
+    const id = existing ? String(existing.id) : "rss-" + a.id
+    const source = a.source.trim().slice(0, 150) || url.hostname
+    const feedId =
+      "rss-archive-" +
+      createHash("sha256")
+        .update(url.hostname + "\n" + source)
+        .digest("hex")
+    const author = a.author?.trim().slice(0, 180) || null
+    const oldBody = existing ? this.htmlBody(id) : ""
+    // Reuse RSS entries without changing their subscription or read status. Keep earlier favorites intact.
+    const previous = parseHTML("<html><body></body></html>").document.body
+    if (existing && !existing.star) previous.innerHTML = oldBody
+    const enrich =
+      existing && !existing.star && text.length > (previous.textContent ?? "").trim().length
+    this.atomic(() => {
+      if (!existing) {
+        this.db.prepare("INSERT OR IGNORE INTO archived_names VALUES(?,?)").run(feedId, source)
+        this.db
+          .prepare(
+            "INSERT INTO items(id,feedId,title,url,description,body,published,added,read,star,author) VALUES(?,?,?,?,?,?,?,?,1,1,?)",
+          )
+          .run(
+            id,
+            feedId,
+            a.title.slice(0, 1000) || source,
+            url.href,
+            text.slice(0, 420),
+            content,
+            a.published || Date.now(),
+            Date.now(),
+            author,
+          )
+      } else if (enrich) {
+        this.db
+          .prepare(
+            "UPDATE items SET star=1,body=?,description=?,author=coalesce(author,?) WHERE id=?",
+          )
+          .run(content, text.slice(0, 420), author, id)
+      } else this.db.prepare("UPDATE items SET star=1 WHERE id=?").run(id)
+    })
+    this.notify()
+    const body = existing && !enrich ? oldBody : content
+    const { document } = parseHTML("<html><body></body></html>")
+    document.body.innerHTML = body
+    const urls = Array.from(document.body.querySelectorAll("img[src]"), (el) =>
+      el.getAttribute("src")!,
+    ).filter(Boolean)
+    const stats = await this.photos.prepare(urls)
+    return {
+      id,
+      added: !existing,
+      alreadySaved: !!existing?.star,
+      stats,
+      reason: existing?.hiddenAt || existing?.blocked ? "hidden" : undefined,
+    }
   }
 
   private saveArticle(a: SavedArticle): DeviceResult {
@@ -520,6 +645,18 @@ export class RssDatabase {
   }
 
   handle(req: DeviceRequest): Promise<DeviceResult> {
+    if (req.type === "clipWeb") {
+      return previewClip(
+        req.url,
+        this.download,
+        (url) => publicHost(url, true),
+        this.abort.signal,
+      ).then((result) => {
+        if (result.clip) result.alreadySaved = !!this.findClip(result.clip.url)?.star
+        return result
+      })
+    }
+    if (req.type === "saveClip") return this.saveClip(req.article)
     if (req.type === "opml") return Promise.resolve(this.importOpml(req))
     if (req.type === "saveArticle") {
       let result: DeviceResult = {}

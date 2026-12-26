@@ -96,7 +96,24 @@ export type OpmlRow = {
   match?: string
 }
 
+export type HtmlArticle = {
+  id: string
+  source: string
+  title: string
+  url: string
+  published: number
+  author?: string
+  content?: string
+  folder?: string
+}
+
+export type WebClip = HtmlArticle & { content: string; imageCount: number }
+
 export type DeviceRequest =
+  | { type: "clipWeb"; url: string }
+  | { type: "saveClip"; article: WebClip }
+  | { type: "exportHtml"; mode: "single"; entry: HtmlArticle }
+  | { type: "exportHtml"; mode: "favorites" }
   | { type: "opml"; xml: string; selected?: number[] }
   | { type: "alerts"; operation: "read" | "test" | "clear" }
   | { type: "alerts"; operation: "save"; settings: AlertSettings }
@@ -134,6 +151,9 @@ export type DeviceRequest =
   | { type: "remove"; id: string }
   | { type: "read" | "star"; ids: string[]; value: boolean }
 export type DeviceResult = {
+  htmlCount?: number
+  clip?: WebClip
+  alreadySaved?: boolean
   opml?: OpmlRow[]
   imported?: number
   alerts?: AlertPanel

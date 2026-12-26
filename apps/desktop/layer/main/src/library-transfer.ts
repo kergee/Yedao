@@ -221,10 +221,18 @@ export function restoreLibrary(
         for (const table of tables.toReversed()) db.exec(`DELETE FROM ${table}`)
         db.exec("DELETE FROM cooldown")
         for (const table of tables) {
-          const names = columns(db, table)
-          if (JSON.stringify(read()) !== JSON.stringify([table, names])) throw new Error("schema")
+          let names = columns(db, table)
+          const schema = JSON.stringify(read())
+          // Archives from 1.0.12 and earlier predate the optional author column.
+          if (
+            table === "items" &&
+            names.at(-1) === "author" &&
+            schema === JSON.stringify([table, names.slice(0, -1)])
+          )
+            names = names.slice(0, -1)
+          if (schema !== JSON.stringify([table, names])) throw new Error("schema")
           const insert = db.prepare(
-            `INSERT INTO ${table} VALUES(${names.map(() => "?").join(",")})`,
+            `INSERT INTO ${table} (${names.map((name) => '"' + name + '"').join(",")}) VALUES(${names.map(() => "?").join(",")})`,
           )
           const secret = field(table)
           for (;;) {

@@ -26,6 +26,7 @@ import { navigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { getRouteParams } from "~/hooks/biz/useRouteParams"
 import { copyToClipboard } from "~/lib/clipboard"
 import { exportPageAsPdf } from "~/lib/export"
+import { exportHtml } from "~/lib/html-export"
 import { preparePrint } from "~/lib/offline-photos"
 import { getEffectiveRouteEntrySortOrder } from "~/modules/entry-column/hooks/entry-sort-order"
 import { getIsPreviewFeed } from "~/modules/entry-column/hooks/useIsPreviewFeed"
@@ -220,6 +221,13 @@ export const useRegisterEntryCommands = () => {
             toast.error(t("entry_actions.failed_to_export_as_pdf"), { duration: 3000 }),
           )
         },
+      },
+      {
+        id: COMMAND_ID.entry.exportAsHTML,
+        label: t("html.save", { ns: "app" }),
+        icon: <i className="i-mgc-file-upload-cute-re" />,
+        category,
+        run: ({ entryId }) => void exportHtml(entryId),
       },
       {
         id: COMMAND_ID.entry.copyTitle,
@@ -437,6 +445,11 @@ export type ExportAsPDFCommand = Command<{
   fn: (data: { entryId: string }) => void
 }>
 
+export type ExportAsHTMLCommand = Command<{
+  id: typeof COMMAND_ID.entry.exportAsHTML
+  fn: (data: { entryId: string }) => void
+}>
+
 export type CopyTitleCommand = Command<{
   id: typeof COMMAND_ID.entry.copyTitle
   fn: (data: { entryId: string }) => void
@@ -497,6 +510,7 @@ export type EntryCommand =
   | DeleteCommand
   | CopyLinkCommand
   | ExportAsPDFCommand
+  | ExportAsHTMLCommand
   | CopyTitleCommand
   | OpenInBrowserCommand
   | ViewSourceContentCommand

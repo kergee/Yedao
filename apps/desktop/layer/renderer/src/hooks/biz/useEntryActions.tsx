@@ -239,7 +239,7 @@ export const HIDE_ACTIONS_IN_ENTRY_CONTEXT_MENU: FollowCommandId[] = [
 
   COMMAND_ID.settings.customizeToolbar,
   COMMAND_ID.entry.readability,
-  COMMAND_ID.entry.exportAsPDF,
+  COMMAND_ID.entry.exportAsHTML,
 ]
 
 export const HIDE_ACTIONS_IN_ENTRY_TOOLBAR_ACTIONS: FollowCommandId[] = [
@@ -371,6 +371,13 @@ export const useEntryActions = ({ entryId, view }: { entryId: string; view: Feed
         id: COMMAND_ID.entry.exportAsPDF,
         hide: !isCurrentVisitEntry,
         onClick: runCmdFn(COMMAND_ID.entry.exportAsPDF, [{ entryId }]),
+        entryId,
+      }),
+      new EntryActionMenuItem({
+        id: COMMAND_ID.entry.exportAsHTML,
+        hide: !IN_ELECTRON || !isCurrentVisitEntry,
+        requiresLogin: false,
+        onClick: runCmdFn(COMMAND_ID.entry.exportAsHTML, [{ entryId }]),
         entryId,
       }),
       new EntryActionMenuItem({

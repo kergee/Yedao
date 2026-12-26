@@ -23,5 +23,5 @@ export function sanitizeHTMLString(dirtyDocumentString: string) {
     }
   })
 
-  return purify.sanitize(dirtyDocumentString, { ADD_TAGS: ["iframe"] })
+  return purify.sanitize(dirtyDocumentString, { ADD_TAGS: ["iframe"], WHOLE_DOCUMENT: true })
 }

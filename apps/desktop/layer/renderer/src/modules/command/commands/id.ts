@@ -13,6 +13,7 @@ export const COMMAND_ID = {
     copyTitle: "entry:copy-title",
     tts: "entry:tts",
     exportAsPDF: "entry:export-as-pdf",
+    exportAsHTML: "entry:export-as-html",
     delete: "entry:delete",
     share: "entry:share",
   },

@@ -47,8 +47,13 @@ export async function readability(baseUrl: string, options?: ReadabilityOptions)
     },
   }).then(decodeResponseBodyChars)
 
+  return readabilityFromHtml(baseUrl, dirtyDocumentString)
+}
+
+// Preserve the document title and body when parsing an already downloaded article.
+export function readabilityFromHtml(baseUrl: string, dirtyDocumentString: string) {
   const sanitizedDocumentString = sanitizeHTMLString(dirtyDocumentString)
-  const baseOrigin = new URL(baseUrl).origin
+  const baseOrigin = new URL(baseUrl).href
 
   // FIXME: linkedom does not handle relative addresses in strings. Refer to
   // @see https://github.com/WebReflection/linkedom/issues/153

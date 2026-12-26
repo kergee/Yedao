@@ -44,6 +44,7 @@ import { DiscoverTransform } from "./DiscoverTransform"
 import { DiscoverUser } from "./DiscoverUser"
 import { LocalDiscovery, useLocalDiscovery } from "./LocalDiscovery"
 import { FeedForm } from "./FeedForm"
+import { WebClipButton } from "./WebClip"
 
 const isFeedLikeUrl = (value: string) => {
   const trimmed = value.trim()
@@ -495,16 +496,20 @@ export function UnifiedDiscoverForm() {
               />
             )}
             <div className="center flex flex-col gap-3" data-testid="discover-form-actions">
-              <Button
-                data-testid="discover-form-submit"
-                disabled={!form.formState.isValid}
-                type="submit"
-                isLoading={
-                  mutation.isPending || (preview.isPending && preview.variables === keyword)
-                }
-              >
-                {detectedType === "search" ? t("words.search") : t("discover.preview")}
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  data-testid="discover-form-submit"
+                  disabled={!form.formState.isValid}
+                  type="submit"
+                  isLoading={
+                    mutation.isPending || (preview.isPending && preview.variables === keyword)
+                  }
+                >
+                  {detectedType === "search" ? t("words.search") : t("discover.preview")}
+                </Button>
+
+                <WebClipButton value={keyword} />
+              </div>
 
               {/* Compact Tools */}
               <div className="mt-5 flex items-center justify-center gap-3 text-xs">

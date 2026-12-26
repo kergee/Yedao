@@ -246,11 +246,15 @@ export async function downloadText(
   headers: Record<string, string>,
   signal: AbortSignal,
   service: "rss" | "hub" = "rss",
+  allowPage?: (url: URL) => Promise<boolean>,
 ) {
   let url = webURL(endpoint)
   const limited = AbortSignal.any([signal, AbortSignal.timeout(30000)])
   for (let count = 0; count < 5; count++) {
+    if (allowPage && !(await allowPage(url))) throw new Error("blocked")
     const response = await routedFetch(service, url, {
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
       headers,
       signal: limited,
       redirect: "manual",
@@ -262,7 +266,9 @@ export async function downloadText(
       const location = response.headers.get("location")
       if (!location) throw new Error("redirect")
       const next = webURL(location, url.href)
-      if (reederRedirect(url, next)) {
+      if (allowPage) {
+        if (next.protocol !== "https:" && next.origin !== url.origin) throw new Error("redirect")
+      } else if (reederRedirect(url, next)) {
         headers = { Accept: headers.Accept ?? "application/feed+json" }
       } else if (
         next.origin !== url.origin &&
@@ -302,6 +308,11 @@ export async function downloadText(
     const data = Buffer.concat(chunks)
     const charset =
       response.headers.get("content-type")?.match(/charset=["']?([\w-]+)/i)?.[1] ||
+      (allowPage &&
+        data
+          .subarray(0, 4096)
+          .toString("latin1")
+          .match(/<meta\b[^>]*charset\s*=\s*["']?([\w-]+)/i)?.[1]) ||
       data
         .subarray(0, 160)
         .toString()

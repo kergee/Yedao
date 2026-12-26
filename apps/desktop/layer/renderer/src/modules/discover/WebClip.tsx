@@ -1,0 +1,238 @@
+import { Button } from "@follow/components/ui/button/index.js"
+import { Input } from "@follow/components/ui/input/index.js"
+import { IN_ELECTRON } from "@follow/shared/constants"
+import type { DeviceResult, WebClip } from "@follow/shared/device-rss"
+import { useEffect, useState } from "react"
+import { useTranslation } from "react-i18next"
+
+import { HTML } from "~/components/ui/markdown/HTML"
+import { useModalStack } from "~/components/ui/modal/stacked/hooks"
+import { reload } from "~/lib/device-rss"
+import { deviceRequest } from "~/lib/device-rule-settings"
+import { exportHtml } from "~/lib/html-export"
+
+function webAddress(input: string) {
+  const s = input.trim()
+  if (/^https?:\/\//i.test(s)) return s
+  if (/^[^\s/:]+\.[^\s/:]+(?:\/\S*)?$/u.test(s)) return "https://" + s
+  return ""
+}
+
+export function WebClipButton({ value }: { value: string }) {
+  const { present } = useModalStack()
+  const { t } = useTranslation()
+  const url = webAddress(value)
+  if (!IN_ELECTRON || (!url && value.trim())) return null
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      data-testid="web-clip"
+      onClick={() =>
+        present({
+          title: t("clip.title"),
+          modalClassName: "w-full max-w-2xl",
+          content: () => <ClipDialog initial={url} />,
+        })
+      }
+    >
+      <i className="i-mgc-bookmark-cute-re mr-1.5 size-4" />
+      {t("clip.title")}
+    </Button>
+  )
+}
+
+function ClipDialog({ initial }: { initial: string }) {
+  const { t } = useTranslation()
+  const [input, setInput] = useState(initial)
+  const [target, setTarget] = useState(initial)
+  const [attempt, retry] = useState(0)
+  const [result, setResult] = useState<DeviceResult>()
+  const [saving, setSaving] = useState<"star" | "html">()
+  useEffect(() => {
+    if (!target) return
+    let active = true
+    void deviceRequest({ type: "clipWeb", url: target }).then((res) => {
+      if (active) setResult(res)
+    })
+    return () => {
+      active = false
+    }
+  }, [target, attempt])
+  const loading = !!target && !result
+  const clip = result?.clip
+  const message = () => {
+    switch (result?.reason) {
+      case "invalid":
+        return t("clip.invalid")
+      case "feed":
+        return t("clip.feed")
+      case "format":
+        return t("clip.format")
+      case "timeout":
+        return t("feed_care.timeout")
+      case "empty":
+        return t("clip.empty")
+      case "size":
+        return t("clip.size")
+      default:
+        return t("clip.network")
+    }
+  }
+  return (
+    <div className="space-y-4" data-testid="clip-dialog">
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (loading || saving) return
+          const url = webAddress(input)
+          setTarget(url)
+          setResult(url ? undefined : { reason: "invalid" })
+          retry((n) => n + 1)
+        }}
+      >
+        <Input
+          className="min-w-0 flex-1"
+          aria-label={t("clip.url")}
+          data-testid="clip-url"
+          placeholder="https://…"
+          value={input}
+          disabled={!!saving}
+          onChange={(e) => {
+            setInput(e.currentTarget.value)
+            setTarget("")
+            setResult(undefined)
+          }}
+        />
+        <Button
+          buttonClassName="shrink-0 whitespace-nowrap"
+          type="submit"
+          variant="outline"
+          disabled={!!saving || !input.trim() || loading}
+          isLoading={loading}
+        >
+          {t("discover.preview")}
+        </Button>
+      </form>
+      {loading ? (
+        <p role="status" className="text-sm text-text-secondary">
+          {t("clip.loading")}
+        </p>
+      ) : clip ? (
+        <ClipResult
+          key={clip.id + attempt}
+          clip={clip}
+          initialSaved={!!result.alreadySaved}
+          saving={saving}
+          setSaving={setSaving}
+        />
+      ) : (
+        <p role={result ? "alert" : undefined} className="text-sm text-text-secondary">
+          {result ? message() : t("clip.hint")}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ClipResult({
+  clip,
+  initialSaved,
+  saving,
+  setSaving,
+}: {
+  clip: WebClip
+  initialSaved: boolean
+  saving?: "star" | "html"
+  setSaving: (s?: "star" | "html") => void
+}) {
+  const { t } = useTranslation()
+  const [saved, setSaved] = useState<DeviceResult>()
+  const missing = saved?.stats?.failed || 0
+  const done = initialSaved || !!saved?.id
+  const save = async () => {
+    setSaving("star")
+    try {
+      const res = await deviceRequest({ type: "saveClip", article: clip })
+      setSaved(res)
+      if (res.id) await reload()
+    } finally {
+      setSaving()
+    }
+  }
+  return (
+    <>
+      <div
+        className="max-h-[48vh] overflow-y-auto rounded-xl border border-fill-secondary p-4"
+        data-testid="clip-preview"
+      >
+        <h2 className="select-text break-words text-xl font-semibold">{clip.title}</h2>
+        <p className="mb-4 mt-2 select-text break-words text-xs text-text-secondary">
+          {[
+            clip.source,
+            clip.author,
+            clip.published ? new Date(clip.published).toLocaleDateString() : "",
+            clip.imageCount ? t("clip.photos", { count: clip.imageCount }) : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        <HTML
+          as="div"
+          className="prose max-w-none select-text break-words text-sm leading-relaxed dark:prose-invert"
+          noMedia
+          baseUrl={clip.url}
+        >
+          {clip.content}
+        </HTML>
+      </div>
+      <p role="status" className="text-sm text-text-secondary" data-testid="clip-status">
+        {saving === "star"
+          ? t("clip.saving")
+          : saved?.error
+            ? t("clip.failed")
+            : missing
+              ? t("clip.missing", { count: missing })
+              : saved?.reason === "hidden"
+                ? t("clip.hidden")
+                : saved?.id && !saved.alreadySaved
+                  ? t("clip.saved")
+                  : done
+                    ? t("clip.already")
+                    : t("clip.hint")}
+      </p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button
+          data-testid="clip-html"
+          variant="outline"
+          disabled={!!saving}
+          isLoading={saving === "html"}
+          onClick={async () => {
+            setSaving("html")
+            try {
+              await exportHtml(clip)
+            } finally {
+              setSaving()
+            }
+          }}
+        >
+          {t("html.save")}
+        </Button>
+        <Button
+          data-testid="clip-star"
+          disabled={!!saving || (done && !missing)}
+          isLoading={saving === "star"}
+          onClick={() => void save()}
+        >
+          <i
+            className={
+              done ? "i-mgc-star-cute-fi mr-1.5 size-4" : "i-mgc-star-cute-re mr-1.5 size-4"
+            }
+          />
+          {missing ? t("clip.retry") : done ? t("clip.done") : t("clip.star")}
+        </Button>
+      </div>
+    </>
+  )
+}

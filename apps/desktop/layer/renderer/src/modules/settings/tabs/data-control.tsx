@@ -31,6 +31,7 @@ import { ipcServices } from "~/lib/client"
 import { setEntryHidden, useRss } from "~/lib/device-rss"
 import { toastFetchError } from "~/lib/error-parser"
 import { downloadBlob } from "~/lib/export"
+import { exportHtml } from "~/lib/html-export"
 import { queryClient } from "~/lib/query-client"
 import { clearLocalPersistStoreData } from "~/store/utils/clear"
 
@@ -58,9 +59,15 @@ export const SettingDataControl = () => {
             value: t("general.data"),
           },
 
-          accountControls && {
+          {
             type: "title",
             value: t("general.export_data.title"),
+          },
+          ELECTRON_BUILD && {
+            label: t("html.favorites", { ns: "app" }),
+            description: t("html.hint", { ns: "app" }),
+            buttonText: t("html.export", { ns: "app" }),
+            action: () => void exportHtml(),
           },
 
           accountControls && {

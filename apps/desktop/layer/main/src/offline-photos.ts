@@ -19,6 +19,14 @@ export function imageType(b: Buffer) {
   throw new Error("format")
 }
 
+export function inlinePhoto(data: Buffer) {
+  try {
+    return `data:${imageType(data)};base64,${data.toString("base64")}`
+  } catch {
+    return undefined
+  }
+}
+
 export async function fetchPhoto(
   input: string,
   allowed: (url: URL) => Promise<boolean>,
@@ -100,6 +108,11 @@ export class OfflinePhotos {
         .all()
         .map((row) => [String(row.url), `app://folo.is/offline-images/${String(row.id)}`]),
     )
+  }
+  embedded(src: string) {
+    const row = this.db.prepare("SELECT data FROM offline_images WHERE url=?").get(src)
+    if (!(row?.data instanceof Uint8Array)) return
+    return inlinePhoto(Buffer.from(row.data))
   }
   response(id: string) {
     const row =

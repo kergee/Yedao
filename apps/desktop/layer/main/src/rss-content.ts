@@ -78,7 +78,7 @@ const allowed = new Set(
     " ",
   ),
 )
-export function articleMarkup(root: Element, base: string) {
+export function articleMarkup(root: Element, base: string, imageLimit = 48) {
   const seen = new Set<string>()
   const render = (node: Node, depth: number): string => {
     if (depth > 60) return ""
@@ -90,6 +90,7 @@ export function articleMarkup(root: Element, base: string) {
       const src = articleLink(
         el.getAttribute("data-original") ||
           el.getAttribute("data-src") ||
+          el.getAttribute("data-lazy-src") ||
           el.getAttribute("src") ||
           "",
         base,
@@ -97,7 +98,7 @@ export function articleMarkup(root: Element, base: string) {
       if (
         !src ||
         seen.has(src) ||
-        seen.size >= 48 ||
+        seen.size >= imageLimit ||
         ["width", "height"].some((k) => Number.parseInt(el.getAttribute(k) ?? "", 10) <= 2)
       )
         return ""

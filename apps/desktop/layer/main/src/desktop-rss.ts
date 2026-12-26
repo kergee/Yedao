@@ -7,6 +7,7 @@ import type { BrowserWindow } from "electron"
 import { app, dialog, ipcMain, Notification, safeStorage } from "electron"
 import { join } from "pathe"
 
+import { exportHtml } from "./html-export"
 import { apiClient } from "./lib/api-client"
 import { getManagedAuthCookies, getPreferredSessionTokenCookie } from "./lib/auth-cookies"
 import { t } from "./lib/i18n"
@@ -21,6 +22,7 @@ import { publicHost, RssDatabase } from "./rss-db"
 import { fallbackOrigin, readHubFeed, withHubFallback } from "./rsshub-reader"
 
 export function registerDesktopRss(window: () => BrowserWindow | null) {
+  let exporting = false
   let transferring = false
   let staged: { ticket: string; expire: NodeJS.Timeout; apply: () => void } | undefined
   function cancelRestore() {
@@ -168,7 +170,18 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
         if (req.url !== undefined) store.set("hubFallback", fallbackOrigin(req.url.trim()))
         return { address: store.get("hubFallback") ?? "" }
       }
+      if (req.type === "exportHtml") {
+        const parent = window()
+        if (!parent || exporting) return { error: "busy" }
+        exporting = true
+        try {
+          return await exportHtml(parent, open(), req)
+        } finally {
+          exporting = false
+        }
+      }
       if (req.type === "migration") {
+        if (exporting) return { error: "busy" }
         transferring = true
         try {
           if (typeof req.client !== "string" || req.client.length > 256 * 1024 * 1024)

@@ -28,6 +28,7 @@ import { DiscoverFeedCard } from "../discover/DiscoverFeedCard"
 import { useRss } from "~/lib/device-rss"
 import { LocalDiscovery, useLocalDiscovery } from "../discover/LocalDiscovery"
 import { FeedForm } from "../discover/FeedForm"
+import { WebClipButton } from "../discover/WebClip"
 
 const formSchema = z.object({
   keyword: z.string().min(1),
@@ -224,6 +225,7 @@ export function SimpleDiscoverModal({ dismiss }: { dismiss: () => void }) {
             <Button type="button" variant="outline" onClick={dismiss}>
               {t("words.cancel", { ns: "common" })}
             </Button>
+            {watchedType === "search" && <WebClipButton value={form.watch("keyword")} />}
             <Button type="submit" disabled={mutation.isPending}>
               {mutation.isPending ? t("words.searching") : t("words.search")}
             </Button>
