@@ -1,4 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises"
+import { wechatArticle } from "@follow/shared/device-rss"
+import type { AlbumPage, ReadWechat, WechatInfo } from "./wechat-feed"
 import { session, WebContentsView } from "electron"
 
 import { browserRules, currentNetwork } from "./lib/proxy"
@@ -47,13 +49,69 @@ const snapshot = `(() => {
   return html.length <= 4000000 ? html : ""
 })()`
 
+type Scan = { accept?: Parameters<ReadWechat>[3]; page?: AlbumPage }
 type CheckAddress = Parameters<RenderArticle>[1]
+
+// Only read the public article body. A directory is opened through its existing
+// button, after rejecting empty or unusable feed offers. No login or private API.
+async function inspectWechat(
+  evaluate: (code: string) => Promise<any>,
+  signal: AbortSignal,
+  scan: Scan,
+) {
+  const info: WechatInfo | null = await evaluate(`(() => {
+   const body=document.querySelector("#js_content"),name=document.querySelector("#js_name")?.innerText.trim()
+   if(!body||!name||!body.innerText.trim())return null
+   return {name:name.slice(0,100),text:body.innerText.slice(-120000),links:Array.from(body.querySelectorAll('a[href]')).slice(-150).map(a=>({label:a.innerText.trim().slice(0,180),href:a.href.slice(0,1025)}))}
+ })()`)
+  if (!info) return
+  if (scan.accept && (await scan.accept(info, signal))) return
+  signal.throwIfAborted()
+  let label: string | undefined
+  for (let n = 0; n < 8 && !label; n++) {
+    label = await evaluate(`(() => {
+   const el=document.querySelector(".js_album_directory__name")
+   const name=el?.innerText.trim()
+   if(!name)return
+   el.scrollIntoView({block:"center"})
+   el.click()
+   return name.slice(0,200)
+  })()`)
+    if (!label) await delay(350, undefined, { signal })
+  }
+  if (!label) {
+    scan.page = { name: info.name, label: "", items: [] }
+    return
+  }
+  let previous = 0,
+    stable = 0
+  for (let i = 0; i < 24; i++) {
+    await delay(400, undefined, { signal })
+    const result: { items: AlbumPage["items"]; complete: boolean } | null = await evaluate(`(() => {
+    const card=document.querySelector(".js_album_directory__name")?.closest(".album_read_card")
+    if(!card)return null
+    const rows=Array.from(card.querySelectorAll(".album_read_directory_item.is_appmsg[data-url]")).slice(0,300)
+    const complete=card.innerText.includes("已无更多数据")||rows.length>=300
+    if(!complete)rows.at(-1)?.scrollIntoView({block:"end"})
+    return {complete,items:rows.map(el=>({title:el.querySelector(".album_read_directory_title")?.innerText.trim().slice(0,500)||"",url:el.dataset.url.slice(0,4097)}))}
+  })()`)
+    if (!result?.items.length) continue
+    stable = previous === result.items.length ? stable + 1 : 0
+    previous = result.items.length
+    if (result.complete || stable >= 5) {
+      scan.page = { name: info.name, label, items: result.items }
+      return
+    }
+  }
+}
+
 async function visit(
   ses: Electron.Session,
   url: URL,
   allowed: CheckAddress,
   proxy: string,
   signal: AbortSignal,
+  scan?: Scan,
 ) {
   const status = xStatus(url)
   const isX = !!status || isXArticle(url)
@@ -78,6 +136,7 @@ async function visit(
       (url.protocol === "https:" && target.protocol !== "https:")
     )
       return false
+    if (scan && main && !wechatArticle(target.href)) return false
     if (isX && !/(?:^|\.)(?:x|twimg|twitter)\.com$/i.test(target.hostname)) return false
     if (main && isX && (status ? xStatus(target)?.id !== status.id : !isXArticle(target)))
       return false
@@ -170,6 +229,11 @@ async function visit(
       stable = state.length === previous ? stable + 1 : 0
       previous = state.length
       if (stable < 2) continue
+      if (scan) {
+        if (!wechatArticle(state.url) || state.url !== page.getURL()) return null
+        await inspectWechat(evaluate, signal, scan)
+        return null
+      }
       const html: string | null = await evaluate(snapshot)
       if (signal.aborted || page.isDestroyed()) return
       if (state.url !== page.getURL()) continue
@@ -194,6 +258,7 @@ async function attempt(
   stop: AbortSignal,
   timeout: number,
   canRetry = false,
+  scan?: Scan,
 ) {
   const ses = (sessions[slot] ??= makeSession(slot))
   const controller = new AbortController()
@@ -215,7 +280,7 @@ async function attempt(
           controller.abort()
       })
     }
-    return await visit(ses, url, allowed, proxy, signal)
+    return await visit(ses, url, allowed, proxy, signal, scan)
   } catch {
     return undefined
   } finally {
@@ -226,7 +291,14 @@ async function attempt(
   }
 }
 
-export const renderArticle: RenderArticle = async (url, allowed, stop) => {
+export const renderArticle: RenderArticle = (url, allowed, stop) => render(url, allowed, stop)
+export const readWechat: ReadWechat = async (url, allowed, stop, accept) => {
+  if (!wechatArticle(url.href)) return
+  const scan: Scan = { accept }
+  await render(url, allowed, stop, scan)
+  return scan.page
+}
+async function render(url: URL, allowed: CheckAddress, stop: AbortSignal, scan?: Scan) {
   const slot = [0, 1].find((id) => !busy.has(id))
   if (slot === undefined || stop.aborted) return
   busy.add(slot)
@@ -234,12 +306,24 @@ export const renderArticle: RenderArticle = async (url, allowed, stop) => {
     const { rss, address } = currentNetwork()
     const proxy = rss === "direct" ? "" : await findProxy(address)
     if (rss !== "proxy") {
-      const result = await attempt(slot, url, allowed, "", stop, proxy ? 6000 : 30000, !!proxy)
+      const result = await attempt(
+        slot,
+        url,
+        allowed,
+        "",
+        stop,
+        scan ? 35000 : proxy ? 6000 : 30000,
+        !!proxy,
+        scan,
+      )
       // A denied navigation or explicit HTTP rejection is final.
       if (result !== undefined) return result ?? undefined
     }
     if (!proxy || stop.aborted) return
-    return (await attempt(slot, url, allowed, proxy, stop, 30000)) ?? undefined
+    return (
+      (await attempt(slot, url, allowed, proxy, stop, scan ? 35000 : 30000, false, scan)) ??
+      undefined
+    )
   } finally {
     busy.delete(slot)
   }

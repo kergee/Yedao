@@ -33,7 +33,7 @@ import { ipcServices } from "~/lib/client"
 import { navigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { toastFetchError } from "~/lib/error-parser"
 import { downloadBlob } from "~/lib/export"
-import { exportHtml } from "~/lib/html-export"
+import { HtmlExportOptions } from "~/modules/entry-content/components/HtmlExportOptions"
 import { queryClient } from "~/lib/query-client"
 import { clearLocalPersistStoreData } from "~/store/utils/clear"
 
@@ -74,7 +74,7 @@ export const SettingDataControl = () => {
               present({
                 title: t("html.favorites", { ns: "app" }),
                 modalClassName: "w-full max-w-md",
-                content: () => <ExportFavorites />,
+                content: () => <HtmlExportOptions />,
               }),
           },
 
@@ -162,40 +162,6 @@ export const SettingDataControl = () => {
           },
         ]}
       />
-    </div>
-  )
-}
-
-function ExportFavorites() {
-  const { t } = useTranslation()
-  const { dismiss } = useCurrentModal()
-  const [include, setInclude] = useState(false)
-  return (
-    <div className="space-y-5">
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="size-4 accent-accent"
-          data-testid="export-include-hidden"
-          checked={include}
-          onChange={(e) => setInclude(e.currentTarget.checked)}
-        />
-        {t("html.includeHidden")}
-      </label>
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" onClick={() => dismiss?.()}>
-          {t("hidden_entries.cancel")}
-        </Button>
-        <Button
-          data-testid="export-favorites-confirm"
-          onClick={() => {
-            dismiss?.()
-            void exportHtml(undefined, include)
-          }}
-        >
-          {t("html.export")}
-        </Button>
-      </div>
     </div>
   )
 }

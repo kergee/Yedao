@@ -26,7 +26,8 @@ import { navigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { getRouteParams } from "~/hooks/biz/useRouteParams"
 import { copyToClipboard } from "~/lib/clipboard"
 import { exportPageAsPdf } from "~/lib/export"
-import { exportHtml } from "~/lib/html-export"
+import { useModalStack } from "~/components/ui/modal/stacked/hooks"
+import { HtmlExportOptions } from "~/modules/entry-content/components/HtmlExportOptions"
 import { preparePrint } from "~/lib/offline-photos"
 import { getEffectiveRouteEntrySortOrder } from "~/modules/entry-column/hooks/entry-sort-order"
 import { getIsPreviewFeed } from "~/modules/entry-column/hooks/useIsPreviewFeed"
@@ -122,6 +123,7 @@ export const useUnread = () =>
 
 export const useRegisterEntryCommands = () => {
   const { t } = useTranslation()
+  const { present } = useModalStack()
   const collect = useCollect()
   const uncollect = useUnCollect()
   const deleteInboxEntry = useDeleteInboxEntry()
@@ -227,7 +229,14 @@ export const useRegisterEntryCommands = () => {
         label: t("html.save", { ns: "app" }),
         icon: <i className="i-mgc-file-upload-cute-re" />,
         category,
-        run: ({ entryId }) => void exportHtml(entryId),
+        run: ({ entryId }) => {
+          if (!entryId) return
+          present({
+            title: t("html.save", { ns: "app" }),
+            modalClassName: "w-full max-w-md",
+            content: () => <HtmlExportOptions entryId={entryId} />,
+          })
+        },
       },
       {
         id: COMMAND_ID.entry.copyTitle,

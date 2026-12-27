@@ -1,4 +1,5 @@
 import { Button } from "@follow/components/ui/button/index.js"
+import { wechatArticle } from "@follow/shared/device-rss"
 import { useMutation } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 
@@ -24,14 +25,21 @@ export function LocalDiscovery({
   const { t } = useTranslation()
   const { run, busy } = useRssCommands()
   if (search.isIdle) return null
+  const wechat = !!wechatArticle(search.variables ?? "")
   if (!search.data?.feeds?.length)
     return (
       <p role="status" className="mb-4 text-sm text-text-secondary">
         {search.isPending
-          ? t("device_rss.looking")
-          : search.data?.reason === "timeout"
-            ? t("feed_care.timeout")
-            : t("device_rss.invalid")}
+          ? wechat
+            ? t("wechat.looking")
+            : t("device_rss.looking")
+          : wechat
+            ? search.data?.reason === "wechatEmpty"
+              ? t("wechat.empty")
+              : t("wechat.blocked")
+            : search.data?.reason === "timeout"
+              ? t("feed_care.timeout")
+              : t("device_rss.invalid")}
       </p>
     )
   return (
@@ -48,6 +56,11 @@ export function LocalDiscovery({
               {new URL(feed.url).pathname}
             </p>
             <p className="mt-2 line-clamp-2 text-sm">{feed.first}</p>
+            {feed.wechat && (
+              <p className="mt-2 text-xs text-text-secondary" data-testid={"wechat-" + feed.wechat}>
+                {feed.wechat === "rss" ? t("wechat.author") : t("wechat.album")}
+              </p>
+            )}
           </div>
           {feed.subscribed ? (
             <span className="text-xs text-text-secondary">{t("feed_care.duplicate")}</span>

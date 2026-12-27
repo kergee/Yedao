@@ -6,9 +6,14 @@ import { t } from "i18next"
 import { toast } from "sonner"
 
 import { deviceRequest } from "./device-rule-settings"
+import { getReadingStyle } from "./reading-style"
 
 let active = false
-export async function exportHtml(id?: string | HtmlArticle, includeHidden = false) {
+export async function exportHtml(
+  id?: string | HtmlArticle,
+  includeHidden = false,
+  keepStyle = true,
+) {
   if (active || !window.electron) return
   active = true
   const notice = toast.loading(t("html.loading", { ns: "app" }))
@@ -42,6 +47,7 @@ export async function exportHtml(id?: string | HtmlArticle, includeHidden = fals
         },
       }
     }
+    if (keepStyle) req.readingStyle = getReadingStyle()
     const result = await deviceRequest(req)
     if (result.error) throw new Error(result.error)
     if (result.htmlCount === 0) toast.info(t("html.empty", { ns: "app" }))

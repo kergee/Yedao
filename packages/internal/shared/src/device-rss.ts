@@ -15,6 +15,38 @@ export interface LocalArticle {
   published: number
 }
 
+// Recognize only individual public WeChat articles, never a login, challenge or admin URL.
+export function wechatArticle(value: string): URL | undefined {
+  try {
+    const url = new URL(value)
+    if (
+      url.hostname !== "mp.weixin.qq.com" ||
+      !/^https?:$/.test(url.protocol) ||
+      url.port ||
+      url.username ||
+      url.password ||
+      url.href.length > 4096
+    )
+      return
+    const short = /^\/s\/[\w-]{5,100}\/?$/.test(url.pathname)
+    if (
+      !short &&
+      (url.pathname !== "/s" ||
+        !["__biz", "mid", "idx", "sn"].every((k) => url.searchParams.get(k)))
+    )
+      return
+    const clean = new URL("https://mp.weixin.qq.com" + url.pathname.replace(/\/$/, ""))
+    if (!short)
+      for (const k of ["__biz", "mid", "idx", "sn", "chksm"]) {
+        const v = url.searchParams.get(k)
+        if (v) clean.searchParams.set(k, v)
+      }
+    return clean
+  } catch {
+    return
+  }
+}
+
 export const HIDDEN_FOLDER = "rss-hidden"
 export const WEB_CLIP_FOLDER = "rss-web-clips"
 export const CLIP_TITLE_LIMIT = 200
@@ -109,6 +141,31 @@ export type OpmlRow = {
   match?: string
 }
 
+export type HtmlReadingStyle = {
+  fontSize: number
+  lineHeight: number
+  fontFamily: string
+  dark: boolean
+  accent: string
+  css: string
+}
+
+export const cssFileLimit = 512 * 1024
+
+// Only the offline subset is imported or embedded. Reject CSS escapes in resource
+// names as well as literal URLs. The exported document also has a restrictive CSP.
+export function isOfflineCSS(text: string) {
+  const css = text
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\\([a-f0-9]{1,6}\s?|[^\n\r])/gi, (_, code: string) => {
+      const value = Number.parseInt(code, 16)
+      return Number.isNaN(value) ? code : String.fromCodePoint(Math.min(value, 0x10ffff))
+    })
+  return !/[\u0000]|<\s*\/\s*style|@\s*(?:import|font-face|namespace)\b|(?:url|image|image-set|src|paint)\s*\(/i.test(
+    css,
+  )
+}
+
 export type HtmlArticle = {
   id: string
   source: string
@@ -133,8 +190,14 @@ export type DeviceRequest =
   | { type: "cancelClip"; ticket: string }
   | { type: "saveClip"; article: WebClip; clipTitle?: string }
   | { type: "renameClip"; id: string; title: string }
-  | { type: "exportHtml"; mode: "single"; entry: HtmlArticle }
-  | { type: "exportHtml"; mode: "favorites"; includeHidden?: boolean }
+  | { type: "exportCss"; css: string }
+  | { type: "exportHtml"; mode: "single"; entry: HtmlArticle; readingStyle?: HtmlReadingStyle }
+  | {
+      type: "exportHtml"
+      mode: "favorites"
+      includeHidden?: boolean
+      readingStyle?: HtmlReadingStyle
+    }
   | { type: "opml"; xml: string; selected?: number[] }
   | { type: "alerts"; operation: "read" | "test" | "clear" }
   | { type: "alerts"; operation: "save"; settings: AlertSettings }
@@ -207,7 +270,14 @@ export type DeviceResult = {
   backup?: string
   address?: string
   added?: boolean
-  feeds?: { url: string; title: string; first: string; count: number; subscribed: boolean }[]
+  feeds?: {
+    url: string
+    title: string
+    first: string
+    count: number
+    subscribed: boolean
+    wechat?: "rss" | "album"
+  }[]
   preview?: { title: string; count: number; latest: number | null; first: string }
   reason?: string
   error?: "duplicate" | "busy" | "hub" | "route" | "retry" | "failed" | "invalid"

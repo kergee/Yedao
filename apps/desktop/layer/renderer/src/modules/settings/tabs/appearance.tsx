@@ -24,6 +24,8 @@ import {
 } from "react"
 import { useTranslation } from "react-i18next"
 import { bundledThemesInfo } from "shiki/themes"
+import { toast } from "sonner"
+import { cssFileLimit } from "@follow/shared/device-rss"
 
 import {
   customCSSPreviewAtom,
@@ -35,6 +37,8 @@ import {
   useUISettingValue,
 } from "~/atoms/settings/ui"
 import { useCurrentModal, useModalStack } from "~/components/ui/modal/stacked/hooks"
+import { deviceRequest } from "~/lib/device-rule-settings"
+import { parseReaderCSS } from "~/lib/reading-style"
 import { useSetTheme } from "~/hooks/common"
 import { useShowCustomizeToolbarModal } from "~/modules/customize-toolbar/modal"
 
@@ -388,6 +392,8 @@ const LazyCSSEditor = lazy(() =>
 // The draft is only previewed until it is saved: the saved CSS and the modal overlay setting sync
 // to the account, and a reload with the editor open would otherwise keep a half-written draft.
 const CustomCSSModal = () => {
+  const input = useRef<HTMLInputElement>(null)
+  const [importing, setImporting] = useState(false)
   const initialCSS = useRef(getUISettings().customCSS)
   const draftCSSRef = useRef<string | null>(null)
   const setCustomCSSPreview = useSetAtom(customCSSPreviewAtom)
@@ -431,7 +437,7 @@ const CustomCSSModal = () => {
         }
       >
         <LazyCSSEditor
-          defaultValue={initialCSS.current}
+          defaultValue={draftCSSRef.current ?? initialCSS.current}
           key={key}
           className="h-[70vh] grow rounded-lg border p-3 font-mono lg:h-0"
           onChange={(value) => {
@@ -441,7 +447,66 @@ const CustomCSSModal = () => {
         />
       </Suspense>
 
-      <div className="mt-2 flex shrink-0 justify-end gap-2">
+      <div className="mt-2 flex shrink-0 flex-wrap justify-end gap-2">
+        {window.electron && (
+          <>
+            <input
+              ref={input}
+              hidden
+              type="file"
+              accept=".css,text/css"
+              data-testid="css-file"
+              onChange={async (e) => {
+                const file = e.currentTarget.files?.[0]
+                e.currentTarget.value = ""
+                if (!file) return
+                setImporting(true)
+                try {
+                  if (!/\.css$/i.test(file.name) || file.size > cssFileLimit)
+                    throw new Error("file")
+                  const text = new TextDecoder("utf-8", { fatal: true }).decode(
+                    await file.arrayBuffer(),
+                  )
+                  if (!text.trim() || parseReaderCSS(text) === null) throw new Error("css")
+                  if (!input.current) return
+                  draftCSSRef.current = text
+                  setCustomCSSPreview(text)
+                  forceUpdate()
+                  toast.info(t("css.preview", { ns: "app" }))
+                } catch {
+                  toast.error(t("css.invalid", { ns: "app" }))
+                } finally {
+                  setImporting(false)
+                }
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={importing}
+              data-testid="css-import"
+              onClick={() => input.current?.click()}
+            >
+              {t("css.import", { ns: "app" })}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={importing}
+              data-testid="css-export"
+              onClick={async () => {
+                const result = await deviceRequest({
+                  type: "exportCss",
+                  css: draftCSSRef.current ?? initialCSS.current,
+                })
+                if (result.error) toast.error(t("html.failed", { ns: "app" }))
+              }}
+            >
+              {t("css.export", { ns: "app" })}
+            </Button>
+            <span className="grow" />
+          </>
+        )}
         <Button
           variant="outline"
           onClick={(e) => {
@@ -455,7 +520,9 @@ const CustomCSSModal = () => {
         >
           {t("words.reset")}
         </Button>
-        <Button type="submit">{t("words.save")}</Button>
+        <Button type="submit" disabled={importing} data-testid="css-save">
+          {t("words.save")}
+        </Button>
       </div>
     </form>
   )

@@ -1,4 +1,5 @@
-import type { HtmlArticle } from "@follow/shared/device-rss"
+import type { HtmlArticle, HtmlReadingStyle } from "@follow/shared/device-rss"
+import { cssFileLimit, isOfflineCSS } from "@follow/shared/device-rss"
 import { parseHTML } from "linkedom"
 
 import { inlinePhoto } from "./offline-photos"
@@ -32,12 +33,55 @@ section a:hover{text-decoration:underline}section a small{display:block;font-wei
 @media print{nav,header>a{display:none}pre{white-space:pre-wrap}img,pre,tr{break-inside:avoid}}
 `
 
-function start(title: string, lang: string) {
+function readingCSS(style: HtmlReadingStyle) {
+  const { fontSize, lineHeight, fontFamily, dark, accent } = style
+  const family =
+    typeof fontFamily === "string" && /^[\p{L}\p{M}\p{N} _.,'"-]{1,512}$/u.test(fontFamily)
+      ? fontFamily
+      : "system-ui,sans-serif"
+  const color =
+    typeof accent === "string" && /^(?:#[a-f\d]{6}|rgba?\([\d., %/]+\))$/i.test(accent)
+      ? accent
+      : "#ff622d"
+  const size = Number.isFinite(fontSize) && fontSize >= 8 && fontSize <= 96 ? fontSize : 16
+  const height =
+    Number.isFinite(lineHeight) && lineHeight >= 1 && lineHeight <= 6 ? lineHeight : 1.75
+  // Standalone HTML has no shadow host. Give the reader rules an equivalent,
+  // article-only scope without exposing database identifiers or publisher CSS.
+  // The scope root itself must match :scope, not the implicit descendant selector.
+  const custom =
+    typeof style.css === "string" &&
+    Buffer.byteLength(style.css) <= cssFileLimit &&
+    isOfflineCSS(style.css)
+      ? style.css
+          .replace(/:host(?:-context)?\(/gi, ":scope:is(")
+          .replace(/:host\b/gi, ":scope")
+          .replace(/<\//g, "<\\/")
+      : ""
+  return `
+:root{color-scheme:${dark ? "dark" : "light"};--accent:${color};${
+    dark
+      ? "--paper:#1c1c1e;--ink:#e5e7eb;--muted:#aab3b3;--rule:#3a4445;--tint:#262629"
+      : "--paper:#fff;--ink:#334155;--muted:#747474;--rule:#e2e8f0;--tint:#f8fafc"
+  }}
+body{max-width:36rem;font-family:${family};font-size:${size}px;line-height:${height}}
+header h1{font-size:1.7rem;line-height:1.5}header{border:none}article{display:flow-root}
+article a{font-weight:600;text-decoration:none}article a:hover{text-decoration:underline}
+article table{display:table;width:100%}article div:has(> table){overflow:auto}
+article pre{white-space:pre-wrap;border:1px solid var(--rule);background:var(--paper);color:var(--ink)}
+article div:has(> pre){display:flow-root}article div:has(> pre) pre{margin-top:.5rem}article [data-photo-src]{display:block;margin:1.4em auto}
+article img{margin:auto}article td,article th{min-width:0;border-width:0 0 1px}
+@scope ([data-print-entry]) {
+${custom}
+}`
+}
+
+function start(title: string, lang: string, style?: HtmlReadingStyle) {
   return `<!doctype html>
 <html lang="${esc(lang)}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title><style>${css}</style></head><body>`
+<title>${esc(title)}</title><style>${css}${style ? readingCSS(style) : ""}</style></head><body>`
 }
 export function day(timestamp: number) {
   const d = new Date(timestamp)
@@ -116,12 +160,17 @@ export function* articlePage(
   photo: (src: string) => string | undefined,
   back = false,
   onMissing?: () => void,
+  style?: HtmlReadingStyle,
 ): Generator<string> {
   const title = article.title || l.untitled
   const base = articleLink(article.url, "")
   const href = link(article.url, "")
-  yield start(title, l.lang)
-  yield `<header>${back ? `<a href="../index.html">← ${esc(l.archive)}</a>` : ""}<h1>${esc(title)}</h1><div class="meta">${byline(article)}${href ? `　<a href="${href}" rel="noopener noreferrer">${esc(l.original)}</a>` : ""}</div></header><article>`
+  yield start(title, l.lang, style)
+  const clip = /^(?:rss-)?clip-/.test(article.id)
+  yield `<header>${back ? `<a href="../index.html">← ${esc(l.archive)}</a>` : ""}<h1>${esc(title)}</h1><div class="meta">${byline(article)}${href ? `　<a href="${href}" rel="noopener noreferrer">${esc(l.original)}</a>` : ""}</div></header>`
+  yield style
+    ? `<div data-print-entry="${clip ? "rss-clip-page" : "page"}"><article id="follow-entry-render" class="prose${style.dark ? " prose-invert" : ""}">`
+    : "<article>"
   if (parsed.excerpt) yield `<aside>${esc(l.summary)}</aside>`
   // Emit only known elements and rebuilt attributes, never publisher CSS, event handlers or embeds.
   function* render(node: Node, depth: number): Generator<string> {
@@ -136,7 +185,8 @@ export function* articlePage(
     }
     if (node.nodeType !== 1) return
     const el = node as Element
-    const tag = el.localName.toLowerCase()
+    const tag =
+      style && el.localName === "p" && el.querySelector("img") ? "div" : el.localName.toLowerCase()
     if (omit.has(tag)) return
     if (tag === "br" || tag === "hr") {
       yield `<${tag}>`
@@ -152,9 +202,11 @@ export function* articlePage(
           : undefined
         : src && photo(src)
       if (!data) onMissing?.()
+      if (style && data) yield '<span data-photo-src="">'
       yield data
         ? `<img alt="${alt}" src="${data}">`
         : `<span class="missing">${esc(l.missing)} ${alt}</span>`
+      if (style && data) yield "</span>"
       return
     }
     if (tag === "audio" || tag === "video" || tag === "iframe") {
@@ -176,12 +228,15 @@ export function* articlePage(
       }
     if (tag === "math" && el.getAttribute("display") === "block") attr = ' display="block"'
     const keep = tags.has(tag) || target
+    const wrap = style && (tag === "table" || tag === "pre")
+    if (wrap) yield "<div>"
     if (keep) yield `<${tag}${attr}>`
     for (const child of el.childNodes) yield* render(child, depth + 1)
     if (keep) yield `</${tag}>`
+    if (wrap) yield "</div>"
   }
   for (const child of parsed.root.childNodes) yield* render(child, 0)
-  yield "</article></body></html>"
+  yield style ? "</article></div></body></html>" : "</article></body></html>"
 }
 
 export type ArchiveEntry = HtmlArticle & { directory: string; file: string }

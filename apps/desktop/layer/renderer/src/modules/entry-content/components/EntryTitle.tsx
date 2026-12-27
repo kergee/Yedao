@@ -1,3 +1,5 @@
+import type { DeviceItem } from "@follow/shared/device-rss"
+import { isSavedClip } from "@follow/shared/device-rss"
 import { useEntry } from "@follow/store/entry/hooks"
 import { useFeedById } from "@follow/store/feed/hooks"
 import { useInboxById } from "@follow/store/inbox/hooks"
@@ -14,12 +16,31 @@ import { useNavigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { useFeedSafeUrl } from "~/hooks/common/useFeedSafeUrl"
 import { useTitleCaseIfEnglish } from "~/hooks/common/useTitleCaseIfEnglish"
 import { useEntryTranslation } from "~/lib/article-ai"
+import { useDeviceFlags } from "~/lib/device-rule-settings"
+import { useDeviceMenu } from "~/modules/discover/DeviceMenu"
 import type { FeedIconEntry } from "~/modules/feed/feed-icon"
 import { FeedIcon } from "~/modules/feed/feed-icon"
 import { getPreferredTitle } from "~/store/feed/hooks"
 
 import { EntryTranslation } from "../../entry-column/translation"
 import { EntryReadHistory } from "./entry-read-history"
+
+const ClipTitleButton = ({ clip }: { clip: DeviceItem }) => {
+  const { t } = useTranslation()
+  const { renameClip } = useDeviceMenu()
+  return (
+    <button
+      type="button"
+      aria-label={t("clip.rename")}
+      title={t("clip.rename")}
+      data-testid="edit-clip-title"
+      className="mt-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-text-secondary opacity-0 transition-opacity hover:bg-fill-secondary hover:text-accent focus-visible:opacity-100 group-hover/title:opacity-100 print:hidden"
+      onClick={() => renameClip(clip)}
+    >
+      <i className="i-mgc-edit-cute-re size-4" />
+    </button>
+  )
+}
 
 interface EntryLinkProps {
   entryId: string
@@ -68,6 +89,10 @@ export const EntryTitle = ({
     }),
   )
 
+  const clip = useDeviceFlags((state) => {
+    const item = state.items.get(entryId)
+    return item && isSavedClip(item) ? item : undefined
+  })
   const hideRecentReader = useUISettingKey("hideRecentReader")
 
   const feed = useFeedById(entry?.feedId)
@@ -121,22 +146,25 @@ export const EntryTitle = ({
   ) : (
     <div className={cn("group relative block min-w-0", containerClassName)}>
       <div className="flex flex-col gap-3">
-        <LinkTarget
-          {...linkProps}
-          className={cn(
-            "inline-block cursor-link select-text break-words text-[1.7rem] font-bold leading-normal duration-200",
-            populatedFullHref
-              ? "cursor-link hover:multi-[scale-[1.01];opacity-95]"
-              : "cursor-default",
-          )}
-        >
-          <EntryTranslation
-            source={titleCaseIfEnglish(entry.title ?? "", entry.language)}
-            target={titleCaseIfEnglish(translation?.title ?? "", actionLanguage)}
-            className="autospace-normal inline-block select-text hyphens-auto text-text duration-200"
-            inline={false}
-          />
-        </LinkTarget>
+        <div className={clip ? "group/title flex min-w-0 items-start gap-2" : "contents"}>
+          <LinkTarget
+            {...linkProps}
+            className={cn(
+              "inline-block min-w-0 cursor-link select-text break-words text-[1.7rem] font-bold leading-normal duration-200",
+              populatedFullHref
+                ? "cursor-link hover:multi-[scale-[1.01];opacity-95]"
+                : "cursor-default",
+            )}
+          >
+            <EntryTranslation
+              source={titleCaseIfEnglish(entry.title ?? "", entry.language)}
+              target={titleCaseIfEnglish(translation?.title ?? "", actionLanguage)}
+              className="autospace-normal inline-block select-text hyphens-auto text-text duration-200"
+              inline={false}
+            />
+          </LinkTarget>
+          {clip && <ClipTitleButton clip={clip} />}
+        </div>
 
         {/* Meta Information with improved layout */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">

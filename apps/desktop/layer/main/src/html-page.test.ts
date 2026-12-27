@@ -34,6 +34,53 @@ const html = (content: string) => {
 }
 
 describe("standalone articles", () => {
+  const style = {
+    fontSize: 19,
+    lineHeight: 2.2,
+    dark: true,
+    accent: "rgb(200, 20, 0)",
+    fontFamily: '"Microsoft YaHei", sans-serif',
+    css: ':host-context([data-print-entry^="rss-clip-"]) #follow-entry-render img {width:auto}',
+  }
+  const styled = (css = style.css, id = "rss-clip-secret") =>
+    Array.from(
+      articlePage(
+        { ...entry, id },
+        parseArticle(
+          '<div><table><tr><td>x</td></tr></table><p><a href="a"><img src="photo.jpg"></a></p><pre>text</pre></div>',
+          entry.url,
+        ),
+        l,
+        () => "data:image/jpeg;base64,AAAA",
+        true,
+        undefined,
+        { ...style, css },
+      ),
+    ).join("")
+  it("adapts reader CSS to standalone HTML without exposing the entry id", () => {
+    const doc = styled()
+    expect(doc).toContain('data-print-entry="rss-clip-page"')
+    expect(doc).toContain(':scope:is([data-print-entry^="rss-clip-"]) #follow-entry-render')
+    expect(doc).toContain("font-size:19px;line-height:2.2")
+    expect(doc).toContain("color-scheme:dark")
+    expect(doc).toContain("<div><table>")
+    expect(doc).toContain('<span data-photo-src=""><img')
+    expect(doc).toContain("<div><pre>text</pre></div>")
+    expect(doc).not.toContain("rss-clip-secret")
+    expect(styled("", "rss-other")).toContain('data-print-entry="page"')
+    expect(html("<p>original</p>")).not.toContain("data-print-entry")
+  })
+  it.each([
+    "</style><script>alert(1)</script>",
+    '@import "https://example.com/styles";',
+    "p{background:u\\72l(https://host)}",
+    'p{background:image-set("https://host" 1x)}',
+  ])("omits unsafe custom rules %s", (css) => {
+    const doc = styled(css)
+    expect(doc).not.toContain(css)
+    expect(doc).toContain("default-src 'none'")
+    expect(doc).toContain("<pre>text</pre>")
+  })
   it("keeps source, code, table, formulas and absolute links without external resource dependencies", () => {
     const doc =
       html(`<h2>标题</h2><p>正文 <a href="../post#item">link</a></p><pre><code>&lt;x&gt;</code></pre>

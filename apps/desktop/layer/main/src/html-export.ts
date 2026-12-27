@@ -224,6 +224,7 @@ export async function exportHtml(
           () => {
             missing++
           },
+          req.readingStyle,
         ),
       )
       saved++

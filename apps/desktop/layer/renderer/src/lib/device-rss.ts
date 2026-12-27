@@ -51,7 +51,11 @@ function hydrate({
 }: DeviceSnapshot) {
   useOfflinePhotos.setState({ photos })
   useDeviceFlags.setState({
-    items: new Map(items.filter((i) => i.summary || i.translation).map((item) => [item.id, item])),
+    items: new Map(
+      items
+        .filter((i) => i.summary || i.translation || isSavedClip(i))
+        .map((item) => [item.id, item]),
+    ),
   })
   feedActions.upsertManyInSession([
     { id: WEB_CLIP_FOLDER, url: "", title: translate("clip.folder"), siteUrl: null },
@@ -276,19 +280,21 @@ export function useRssCommands() {
       if (result.error) {
         toast.error(
           t(
-            result.error === "duplicate"
-              ? "feed_care.duplicate"
-              : result.error === "busy"
-                ? "feed_care.busy"
-                : result.error === "hub"
-                  ? "device_rss.hub"
-                  : result.error === "route"
-                    ? "device_rss.route"
-                    : result.error === "retry"
-                      ? "device_rss.retry"
-                      : result.error === "invalid"
-                        ? "device_rss.invalid"
-                        : "device_rss.failed",
+            result.reason === "wechatBlocked"
+              ? "wechat.blocked"
+              : result.error === "duplicate"
+                ? "feed_care.duplicate"
+                : result.error === "busy"
+                  ? "feed_care.busy"
+                  : result.error === "hub"
+                    ? "device_rss.hub"
+                    : result.error === "route"
+                      ? "device_rss.route"
+                      : result.error === "retry"
+                        ? "device_rss.retry"
+                        : result.error === "invalid"
+                          ? "device_rss.invalid"
+                          : "device_rss.failed",
           ),
         )
         return

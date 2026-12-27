@@ -14,7 +14,7 @@ import type {
   SavedArticle,
   WebClip,
 } from "@follow/shared/device-rss"
-import { CLIP_TITLE_LIMIT, publicHubRoute } from "@follow/shared/device-rss"
+import { CLIP_TITLE_LIMIT, publicHubRoute, wechatArticle } from "@follow/shared/device-rss"
 import { parseHTML } from "linkedom"
 
 import type { RestoreHooks } from "./library-transfer"
@@ -26,6 +26,7 @@ import { articleLink, articleMarkup, escapeHTML, webURL } from "./rss-content"
 import { downloadText, FeedBackoff, parseFeed } from "./rss-parser"
 import { collectFolderHints } from "./folder-hints"
 import { discoverLocal } from "./rss-discovery"
+import { WechatFeeds, type ReadWechat } from "./wechat-feed"
 import { parseOpml } from "./rss-opml"
 import { compileRules } from "./rss-rules"
 import { cleanClipContent, clipId, clipKey, previewClip, type RenderArticle } from "./web-clip"
@@ -72,6 +73,7 @@ function reason(error: unknown, hub = false) {
   if (error instanceof Error) {
     if (/^HTTP \d{3}$/.test(error.message)) return error.message
     if (hub) return "hub"
+    if (error.message === "wechatBlocked") return "wechatBlocked"
     if (["format", "empty", "redirect", "size"].includes(error.message)) return error.message
     const code = String((error.cause as { code?: string })?.code ?? "")
     if (/timeout/i.test(code + error.name)) return "timeout"
@@ -214,6 +216,7 @@ export class RssDatabase {
   private clipRequests = new Map<string, AbortController>()
   private hintRequests = new Map<string, AbortController>()
   private active = new Map<string, Promise<DeviceResult>>()
+  private wechat?: WechatFeeds
   constructor(
     path: string,
     private protector: Protector,
@@ -226,7 +229,9 @@ export class RssDatabase {
     ) => ReturnType<typeof downloadText>,
     loadPhoto?: (url: string, stop: AbortSignal) => Promise<Buffer>,
     private renderArticle?: RenderArticle,
+    readWechat?: ReadWechat,
   ) {
+    if (readWechat) this.wechat = new WechatFeeds(readWechat, this.download, publicHost)
     this.db = new DatabaseSync(path)
     this.alerts = new AlertHistory(this.db)
     this.photos = new OfflinePhotos(this.db, () => this.notify(), loadPhoto)
@@ -1036,13 +1041,26 @@ export class RssDatabase {
       return Promise.resolve({})
     }
     if (req.type === "archive" || req.type === "archivePreview") return this.archiveSettings(req)
-    if (req.type === "discover")
+    if (req.type === "discover") {
+      const seed = wechatArticle(req.url)
+      if (seed && this.wechat)
+        return this.wechat.discover(
+          seed,
+          this.abort.signal,
+          (url, tag) =>
+            !!this.db
+              .prepare(
+                "SELECT 1 FROM sources WHERE id=? OR (home='https://mp.weixin.qq.com' AND etag=?)",
+              )
+              .get(feedKey(url), tag ?? null),
+        )
       return discoverLocal(
         req.url,
         this.download,
         this.abort.signal,
         (url) => !!this.db.prepare("SELECT id FROM sources WHERE id=?").get(feedKey(url)),
       )
+    }
     if (req.type === "probe") return this.probe(req.url, req.publicOnly)
     if (req.type === "pause") {
       this.db
@@ -1083,7 +1101,7 @@ export class RssDatabase {
       )
     }
     if (req.type !== "add") return Promise.resolve({ error: "invalid" })
-    const url = sourceURL(req.url)
+    const url = wechatArticle(req.url) ?? sourceURL(req.url)
     if (!url) return Promise.resolve({ error: "route" })
     const id = `rss-f${createHash("sha256").update(url.href).digest("hex")}`
     return this.enqueue(id, { url, title: req.title?.trim().slice(0, 200), view: req.view ?? 0 })
@@ -1379,6 +1397,8 @@ export class RssDatabase {
           (knownId && endpoint.startsWith("rsshub://") ? new URL(endpoint) : sourceURL(endpoint))
         if (!url) return { error: "route" }
         const hub = url.protocol === "rsshub:"
+        const album = wechatArticle(url.href)
+        const interval = album ? 3 * hour : hour
         const home = hub ? `rsshub://${url.hostname}` : url.origin
         const cooldownKey = hub ? "rsshub:" : home
         const headers: Record<string, string> = {
@@ -1393,13 +1413,17 @@ export class RssDatabase {
           )
           if (until > Date.now()) throw new FeedBackoff(429, until)
           if (hub && !this.readHub) throw new Error("hub")
-          let result = hub
-            ? await this.readHub!(url.href, signal, knownId)
-            : await this.download(url.href, headers, signal)
+          let result =
+            album && this.wechat
+              ? await this.wechat.load(album, signal, !!add)
+              : hub
+                ? await this.readHub!(url.href, signal, knownId)
+                : await this.download(url.href, headers, signal)
           if (signal.aborted) return {}
           if (
             !hub &&
             result.status === 200 &&
+            !album &&
             add &&
             /<html[\s>]/i.test(result.text.slice(0, 1500)) &&
             !/<(?:rss|feed|rdf:RDF)[\s>]/i.test(result.text.slice(0, 1500))
@@ -1431,6 +1455,21 @@ export class RssDatabase {
               .run(now, now + hour, id)
           } else {
             const key = `rss-f${createHash("sha256").update(url.href).digest("hex")}`
+            if (album) {
+              // The encryption-protected endpoint keeps the real seed for the next refresh.
+              // The directory identity (not an HTTP validator) also deduplicates other seeds.
+              if (
+                row?.etag?.startsWith("wechat-album:") &&
+                !replacement &&
+                row.etag !== result.etag
+              )
+                throw new Error("wechatBlocked")
+              const existingAlbum = this.db
+                .prepare("SELECT id FROM sources WHERE home=? AND etag=? AND id<>?")
+                .get(home, result.etag, key)
+              if (existingAlbum)
+                return add ? { id: String(existingAlbum.id) } : { error: "duplicate" }
+            }
             const { title, articles, latest } = parseFeed(result.text, result.base, key, now)
             if ((hub || replacement) && !articles.length) throw new Error("empty")
             const name = row?.title || add?.title || title || url.hostname
@@ -1458,7 +1497,7 @@ export class RssDatabase {
                   name,
                   row?.view ?? add?.view ?? 0,
                   now,
-                  now + hour,
+                  now + interval,
                   result.etag,
                   result.modified,
                 )
@@ -1504,7 +1543,7 @@ export class RssDatabase {
           if (signal.aborted) return {}
           if (replacement) return { error: "invalid", reason: reason(error) }
           const backoff = error instanceof FeedBackoff
-          const due = backoff ? error.until : Date.now() + 900000
+          const due = backoff ? error.until : Date.now() + (album ? interval : 900000)
           if (backoff)
             this.db.prepare("INSERT OR REPLACE INTO cooldown VALUES(?,?)").run(cooldownKey, due)
           this.db.prepare("UPDATE sources SET failed=1,due=? WHERE id=?").run(due, id)
@@ -1513,6 +1552,7 @@ export class RssDatabase {
             .run(reason(error, hub), id)
           this.notify()
           return {
+            reason: album ? "wechatBlocked" : undefined,
             error: backoff
               ? "retry"
               : hub

@@ -23,6 +23,7 @@ const codes = [
 export function Failure({ reason }: { reason?: string | null }) {
   const { t } = useTranslation()
   const code = codes.find((v) => v === reason)
+  if (reason === "wechatBlocked") return t("wechat.blocked")
   if (reason === "hub") return t("device_rss.hub")
   return code
     ? t(`feed_care.${code}`)

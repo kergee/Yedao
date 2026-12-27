@@ -11,6 +11,7 @@ import { useModalStack } from "~/components/ui/modal/stacked/hooks"
 import { reload } from "~/lib/device-rss"
 import { deviceRequest } from "~/lib/device-rule-settings"
 import { exportHtml } from "~/lib/html-export"
+import { ReadingStyleOption } from "~/modules/entry-content/components/HtmlExportOptions"
 
 function webAddress(input: string) {
   const s = input.trim()
@@ -192,6 +193,7 @@ function ClipResult({
   setSaving: (s?: "star" | "html") => void
 }) {
   const { t } = useTranslation()
+  const [keepStyle, setKeepStyle] = useState(true)
   const [saved, setSaved] = useState<DeviceResult>()
   const missing = saved?.stats?.failed || 0
   const [title, setTitle] = useState(initial.clipTitle ?? "")
@@ -286,6 +288,7 @@ function ClipResult({
                         ? t("clip.already")
                         : t("clip.hint")}
       </p>
+      <ReadingStyleOption checked={keepStyle} onChange={setKeepStyle} />
       <div className="flex flex-wrap justify-end gap-2">
         <Button
           data-testid="clip-html"
@@ -295,7 +298,7 @@ function ClipResult({
           onClick={async () => {
             setSaving("html")
             try {
-              await exportHtml(clip)
+              await exportHtml({ ...clip, title: title.trim() || clip.title }, false, keepStyle)
             } finally {
               setSaving()
             }

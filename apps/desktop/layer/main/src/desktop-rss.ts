@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto"
 import { mkdirSync } from "node:fs"
+import { writeFile } from "node:fs/promises"
 
 import type { DeviceRequest, DeviceResult } from "@follow/shared/device-rss"
+import { cssFileLimit } from "@follow/shared/device-rss"
 import { env } from "@follow/shared/env.desktop"
 import type { BrowserWindow } from "electron"
 import { app, dialog, ipcMain, Notification, safeStorage } from "electron"
 import { join } from "pathe"
 
-import { renderArticle } from "./clip-browser"
+import { readWechat, renderArticle } from "./clip-browser"
 import { exportHtml } from "./html-export"
 import { apiClient } from "./lib/api-client"
 import { getManagedAuthCookies, getPreferredSessionTokenCookie } from "./lib/auth-cookies"
@@ -72,6 +74,7 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
           stop,
         ),
       renderArticle,
+      readWechat,
     ))
   }
   const settings = () => store.get("alertSettings") ?? defaultAlertSettings
@@ -174,6 +177,19 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
       }
       if (exporting && req.type === "manageHidden" && req.action === "delete")
         return { error: "busy" }
+      if (req.type === "exportCss") {
+        const parent = window()
+        if (!parent || typeof req.css !== "string" || Buffer.byteLength(req.css) > cssFileLimit)
+          return { error: "invalid" }
+        const result = await dialog.showSaveDialog(parent, {
+          defaultPath: "Yedao.css",
+          filters: [{ name: "CSS", extensions: ["css"] }],
+        })
+        if (result.canceled || !result.filePath) return { canceled: true }
+        if (!/\.css$/i.test(result.filePath)) return { error: "invalid" }
+        await writeFile(result.filePath, req.css, "utf8")
+        return {}
+      }
       if (req.type === "exportHtml") {
         const parent = window()
         if (!parent || exporting) return { error: "busy" }
