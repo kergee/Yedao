@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { exportLibrary } from "./library-transfer"
 import { RssDatabase } from "./rss-db"
 import { downloadText } from "./rss-parser"
-import { clipKey, parseClip, previewClip } from "./web-clip"
+import { clipKey, parseClip, parseRenderedClip, previewClip } from "./web-clip"
 
 const url = "https://example.org/posts/42"
 const html = `<!doctype html><html><head>
@@ -30,7 +30,229 @@ afterEach(() => {
   for (const db of dbs.splice(0)) db.close()
   vi.unstubAllGlobals()
 })
+describe("dynamic reader", () => {
+  const post = new URL("https://x.com/demo/status/12345")
+  const page =
+    '<html><head><title>X 上的 Demo：“Title” / X</title></head><body><article>teaser<div><a><img src="https://pbs.twimg.com/media/cover.jpg"></a><h1>Title</h1><div>reading time</div><div><p onclick="bad()">' +
+    "Long article paragraph. ".repeat(10) +
+    '</p><script>bad()</script><img src="https://pbs.twimg.com/media/diagram.png"><img src="https://example.org/tracker"></div></div><section>follow me</section></article><article>reply</article></body></html>'
+  const load = () => parseRenderedClip(post, post.href, page)
+  const allowed = async () => true
+  const stop = new AbortController().signal
+  const response = (text: string) => ({
+    status: 200 as const,
+    text,
+    mime: "text/html",
+    etag: "",
+    modified: "",
+    base: url,
+  })
+
+  it("selects only the article and its cover and rejects unrelated or login pages", () => {
+    const clip = load()
+    expect(clip).toMatchObject({
+      title: "Title",
+      author: "Demo",
+      imageCount: 2,
+      rendered: true,
+      url: post.href,
+    })
+    expect(clip.content).toContain("Long article")
+    expect(clip.content).not.toMatch(
+      /teaser|reply|reading time|follow me|bad|onclick|script|tracker/,
+    )
+    for (const target of [
+      "https://x.com/i/flow/login",
+      post.href + "6",
+      "https://example.org/demo/status/12345",
+    ])
+      expect(() => parseRenderedClip(post, target, page)).toThrow()
+    expect(() => parseRenderedClip(post, post.href, "<article><p>Log in</p></article>")).toThrow()
+  })
+  it("uses the original post for both entry points and never returns a short post for full text", async () => {
+    const download = vi.fn<typeof downloadText>()
+    const render = vi.fn(async () => load())
+    for (const articleOnly of [true, false]) {
+      const result = await previewClip(post.href + "?s=20", download, allowed, stop, {
+        render,
+        articleOnly,
+      })
+      expect(result.clip?.rendered).toBe(true)
+    }
+    expect(render).toHaveBeenCalledWith(post, allowed, stop)
+    const empty = async () => undefined
+    expect(
+      await previewClip(post.href, download, allowed, stop, { articleOnly: true, render: empty }),
+    ).toEqual({ reason: "empty" })
+    expect(
+      await previewClip("https://x.com/i/article/888", download, allowed, stop, { render: empty }),
+    ).toEqual({ reason: "xArticle" })
+    expect(download).not.toHaveBeenCalled()
+  })
+  it("falls back on empty and insufficient pages but leaves complete articles and pastes alone", async () => {
+    const download = vi.fn<typeof downloadText>().mockResolvedValue(response(html))
+    const render = vi.fn(async () => parseRenderedClip(new URL(url), url, html))
+    expect(
+      (await previewClip(url, download, allowed, stop, { render })).clip?.rendered,
+    ).toBeUndefined()
+    await previewClip(url, download, allowed, stop, { render, paste: { text: "pasted", html: "" } })
+    await previewClip(url + "?token=private", download, allowed, stop, { render })
+    download.mockRejectedValueOnce(new Error("HTTP 403"))
+    await previewClip(url, download, allowed, stop, { render })
+    expect(render).not.toHaveBeenCalled()
+    for (const raw of [
+      "<html><body></body></html>",
+      "<html><body><article>" + "Short. ".repeat(15) + "</article></body></html>",
+    ]) {
+      download.mockResolvedValueOnce(response(raw))
+      const result = await previewClip(url, download, allowed, stop, { render, minLength: 150 })
+      expect(result.clip?.rendered).toBe(true)
+    }
+    expect(render).toHaveBeenCalledTimes(2)
+  })
+  it("upgrades a short saved post in place only after a successful browser load", async () => {
+    const render = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(load())
+    const download = vi.fn<typeof downloadText>()
+    const db = new RssDatabase(
+      ":memory:",
+      protector,
+      () => {},
+      download,
+      undefined,
+      undefined,
+      render,
+    )
+    dbs.push(db)
+    const short = await db.handle({
+      type: "clipWeb",
+      url: post.href,
+      paste: { text: "Short introductory text", html: "" },
+    })
+    const saved = await db.handle({ type: "saveClip", article: short.clip!, clipTitle: "My title" })
+    const req = { type: "loadFullText" as const, id: saved.id! }
+    expect((await db.handle(req)).error).toBe("failed")
+    expect(db.htmlBody(req.id)).toContain("Short introductory text")
+    const [first, second] = await Promise.all([db.handle(req), db.handle(req)])
+    expect(first.body).toBe(load().content)
+    expect(second.body).toBe(first.body)
+    expect((await db.handle(req)).body).toBe(first.body)
+    expect(render).toHaveBeenCalledTimes(2)
+    expect(download).not.toHaveBeenCalled()
+    expect(db.snapshot().items).toMatchObject([
+      { id: req.id, fullText: 1, star: 1, clipTitle: "My title" },
+    ])
+  })
+
+  it("aborts a pending browser when its preview is discarded", async () => {
+    const render = vi.fn(async (_url: URL, _check: unknown, signal: AbortSignal) => {
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      )
+      return load()
+    })
+    const db = new RssDatabase(
+      ":memory:",
+      protector,
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      render,
+    )
+    dbs.push(db)
+    const task = db.handle({ type: "clipWeb", url: post.href, ticket: "preview" })
+    await db.handle({ type: "cancelClip", ticket: "preview" })
+    expect(await task).toEqual({ canceled: true })
+    expect(db.snapshot().items).toHaveLength(0)
+  })
+})
+
 describe("web clips", () => {
+  it("extracts only the public X post, discarding tracking, widgets and thread markup", async () => {
+    const status = "https://x.com/demo/status/1234567890123456789"
+    const post = {
+      url: status,
+      author_name: "Demo",
+      html:
+        '<blockquote class="twitter-tweet"><p>第一行<br>More <a href="https://t.co/example" onclick="bad()">link</a><script>bad()</script></p>— Demo <a href="' +
+        status +
+        '">October 9, 2026</a></blockquote><script>bad()</script>',
+    }
+    const download = vi.fn<typeof downloadText>().mockResolvedValue({
+      status: 200,
+      base: "https://publish.x.com/oembed",
+      text: JSON.stringify(post),
+      etag: "",
+      modified: "",
+      mime: "application/json",
+    })
+    const signal = new AbortController().signal
+    const allowed = async () => true
+    const { clip } = await previewClip(
+      "https://mobile.twitter.com/demo/status/1234567890123456789/photo/1?s=20&t=private",
+      download,
+      allowed,
+      signal,
+    )
+    expect(clip).toMatchObject({
+      isXPost: true,
+      url: status,
+      title: "第一行",
+      author: "Demo",
+      published: Date.parse("October 9, 2026"),
+    })
+    expect(clip?.content).toContain('<a href="https://t.co/example">link</a>')
+    expect(clip?.content).not.toMatch(/bad|onclick|script|Demo|2026/)
+    const [endpoint, , , , check] = download.mock.calls[0]!
+    const api = new URL(endpoint)
+    expect(api.origin + api.pathname).toBe("https://publish.x.com/oembed")
+    expect(Object.fromEntries(api.searchParams)).toEqual({
+      url: status,
+      hide_thread: "true",
+      omit_script: "true",
+    })
+    expect(await check!(api)).toBe(true)
+    expect(await check!(new URL("https://example.org/redirect"))).toBe(false)
+    expect(
+      (await previewClip(status, download, allowed, signal, { articleOnly: true })).reason,
+    ).toBe("empty")
+    expect((await previewClip(status + "?token=abc", download, allowed, signal)).reason).toBe(
+      "invalid",
+    )
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(
+      (await previewClip("https://x.com/demo/status/1", download, allowed, signal)).reason,
+    ).toBe("empty")
+    await previewClip("https://x.com.example.org/demo/status/1", download, allowed, signal)
+    expect(download.mock.calls.at(-1)?.[0]).toBe("https://x.com.example.org/demo/status/1")
+  })
+
+  it("previews only selected content without requesting the page and stores it once", async () => {
+    const download = vi.fn<typeof downloadText>()
+    const db = new RssDatabase(":memory:", protector, () => {}, download)
+    dbs.push(db)
+    const url = "https://x.com/i/article/123"
+    const paste = {
+      text: "Title\nBody",
+      html: '<div>Outside<!--StartFragment--><h1>Title</h1><p onclick="bad()">Body</p><script>bad()</script><!--EndFragment--></div>',
+    }
+    const req = { type: "clipWeb" as const, url, paste }
+    const { clip } = await db.handle(req)
+    expect(clip).toMatchObject({ title: "Title", content: "<h1>Title</h1><p>Body</p>", url })
+    expect(db.snapshot().items).toHaveLength(0)
+    const { id } = await db.handle({ type: "saveClip", article: clip! })
+    expect(db.htmlBody(id!)).toContain("<p>Body</p>")
+    expect(await db.handle(req)).toMatchObject({ alreadySaved: true, id })
+    const plain = await db.handle({
+      ...req,
+      paste: { text: "<Hi>\n1 & 2", html: "<i>Another selection</i>" },
+    })
+    expect(plain.clip?.content).toBe("<p>&lt;Hi&gt;<br>1 &amp; 2</p>")
+    expect((await db.handle({ ...req, paste: { text: " ", html: "" } })).reason).toBe("empty")
+    expect((await db.handle({ ...req, url: url + "?token=test" })).reason).toBe("invalid")
+    expect(download).not.toHaveBeenCalled()
+  })
+
   it("previews a page, keeps article metadata, removes active markup, resolves links and does not subscribe", async () => {
     const download = vi.fn<typeof downloadText>().mockResolvedValue({
       status: 200,

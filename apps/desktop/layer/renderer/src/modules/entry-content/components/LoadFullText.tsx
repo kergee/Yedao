@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next"
 
 import { deviceRequest } from "~/lib/device-rule-settings"
 
-export function LoadFullText({ entryId, url }: { entryId: string; url?: string }) {
+export function LoadFullText({ entryId, url }: { entryId: string; url: string }) {
   const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -22,7 +22,9 @@ export function LoadFullText({ entryId, url }: { entryId: string; url?: string }
       setError(
         result.reason === "network" || result.reason === "timeout"
           ? t("clip.network")
-          : t("entry_content.full_text_failed"),
+          : result.reason === "xArticle"
+            ? t("clip.xArticle")
+            : t("entry_content.full_text_failed"),
       )
     } finally {
       setLoading(false)
@@ -45,16 +47,14 @@ export function LoadFullText({ entryId, url }: { entryId: string; url?: string }
           />
           {loading ? t("clip.loading") : t("entry_content.load_full_text")}
         </button>
-        {url && (
-          <a
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent hover:underline"
-          >
-            {t("entry_content.open_original")} ↗
-          </a>
-        )}
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="whitespace-nowrap py-1.5 font-medium text-accent hover:underline print:hidden"
+        >
+          {t("entry_content.open_original")} ↗
+        </a>
       </div>
       {error && (
         <p role="alert" className="mt-2 text-xs text-text-secondary print:hidden">

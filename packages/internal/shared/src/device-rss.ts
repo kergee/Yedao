@@ -120,10 +120,17 @@ export type HtmlArticle = {
   folder?: string
 }
 
-export type WebClip = HtmlArticle & { content: string; imageCount: number }
+export type ClipPaste = { text: string; html: string }
+export type WebClip = HtmlArticle & {
+  content: string
+  imageCount: number
+  isXPost?: boolean
+  rendered?: boolean
+}
 
 export type DeviceRequest =
-  | { type: "clipWeb"; url: string }
+  | { type: "clipWeb"; url: string; paste?: ClipPaste; ticket?: string }
+  | { type: "cancelClip"; ticket: string }
   | { type: "saveClip"; article: WebClip; clipTitle?: string }
   | { type: "renameClip"; id: string; title: string }
   | { type: "exportHtml"; mode: "single"; entry: HtmlArticle }
@@ -158,7 +165,7 @@ export type DeviceRequest =
       targets: HiddenTarget[]
       includeStarred?: boolean
     }
-  | { type: "moveFeed"; id: string; folder: string }
+  | { type: "moveFeed"; id: string; folder: string; autoChecked?: number }
   | { type: "folderHints"; ids: string[]; ticket: string }
   | { type: "cancelFolderHints"; ticket: string }
   | { type: "organize"; assignments: FolderAssignment[]; pruneFolders?: string[] }

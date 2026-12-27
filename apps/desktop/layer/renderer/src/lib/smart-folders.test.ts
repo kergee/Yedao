@@ -2,6 +2,7 @@ import type { DeviceFeed, DeviceItem } from "@follow/shared/device-rss"
 import { describe, expect, it, vi } from "vitest"
 
 import {
+  chooseExistingFolder,
   expandIds,
   folderId,
   groupFeeds,
@@ -19,6 +20,54 @@ const items = Array.from({ length: 30 }, (_, i) => ({
   feedId: "rss-f1",
   description: "private",
 })) as DeviceItem[]
+describe("automatic classification of a new local subscription", () => {
+  const feed = { ...feeds[2]!, title: "Coding <https://private.test/path> token=secret" }
+  const snapshot = {
+    feeds,
+    folders: ["Mixed", "Development", "", "待识别"],
+    items: [
+      ...items,
+      ...items.map((x) => ({ ...x, feedId: feed.id, title: "Tutorial " + x.title })),
+    ],
+  }
+
+  it("sends only the new source's cleaned sample and once per real folder", async () => {
+    const ask = vi.fn().mockResolvedValue('```json\n{"folder":2}\n```')
+    expect(await chooseExistingFolder(feed, snapshot, ask)).toBe("Development")
+    expect(ask).toHaveBeenCalledTimes(1)
+    const data = JSON.parse(ask.mock.calls[0]![1])
+    expect(data.folders).toEqual([
+      [1, "Mixed"],
+      [2, "Development"],
+    ])
+    expect(data.headlines).toHaveLength(12)
+    expect(data.headlines.every((s: string) => s.startsWith("Tutorial"))).toBe(true)
+    expect(JSON.stringify(data)).not.toMatch(/private|secret|site.test|rss-f/)
+  })
+
+  it.each([
+    '{"folder":0}',
+    '{"folder":-1}',
+    '{"folder":3}',
+    '{"folder":1.5}',
+    '{"folder":"New"}',
+    '{"folder":1,"other":2}',
+    "null",
+    "not JSON",
+  ])("keeps the feed unclassified on %s", async (answer) => {
+    expect(await chooseExistingFolder(feed, snapshot, async () => answer)).toBe("")
+  })
+
+  it("skips assigned feeds and empty lists and tolerates provider failure", async () => {
+    const ask = vi.fn().mockRejectedValue(new Error("offline"))
+    expect(await chooseExistingFolder(feed, { feeds: [feed], items }, ask)).toBe("")
+    expect(await chooseExistingFolder(feeds[0]!, snapshot, ask)).toBe("")
+    expect(ask).not.toHaveBeenCalled()
+    expect(await chooseExistingFolder(feed, snapshot, ask)).toBe("")
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe("smart folders", () => {
   it("samples the archive without raw addresses, descriptions or duplicate headlines", () => {
     const data = sampleFeeds(feeds, [...items, ...items])

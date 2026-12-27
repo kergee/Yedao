@@ -40,6 +40,25 @@ it.each(["rss", "other"] as const)(
     expect(mock.mock.calls[1]![1].dispatcher).toBeInstanceOf(ProxyAgent)
   },
 )
+it("retries an anonymous photo GET on reset without replaying POSTs or changing direct mode", async () => {
+  configureNetwork(defaults)
+  const failed = { cause: { code: "ECONNRESET" } }
+  const mock = vi
+    .fn()
+    .mockRejectedValueOnce(failed)
+    .mockResolvedValueOnce(new Response("photo"))
+    .mockRejectedValue(failed)
+  vi.stubGlobal("fetch", mock)
+  expect(await (await routedFetch("other", url, { credentials: "omit" })).text()).toBe("photo")
+  expect(mock.mock.calls[1]![1].dispatcher).toBeInstanceOf(ProxyAgent)
+  await expect(routedFetch("other", url, { method: "POST", credentials: "omit" })).rejects.toBe(
+    failed,
+  )
+  configureNetwork({ ...defaults, other: "direct" })
+  await expect(routedFetch("other", url, { credentials: "omit" })).rejects.toBe(failed)
+  expect(mock).toHaveBeenCalledTimes(4)
+})
+
 it("isolates RSSHub, BYOK, direct and local connections", async () => {
   configureNetwork({ ...defaults, official: "direct", ai: "proxy", hub: "proxy" })
   const mock = vi.fn().mockResolvedValue(new Response("ok"))

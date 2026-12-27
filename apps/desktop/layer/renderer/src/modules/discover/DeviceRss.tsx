@@ -24,12 +24,15 @@ export function Destination() {
   const local = useRss((s) => s.local)
   return (
     <div className="flex items-center justify-between gap-4 py-2">
-      <label htmlFor="rss-destination" className="text-sm font-medium">
-        {t("device_rss.destination")}
-      </label>
+      <div>
+        <label htmlFor="rss-destination" className="text-sm font-medium">
+          {t("device_rss.destination")}
+        </label>
+        <p className="mt-1 text-sm text-text-secondary">{t("smart.onSubscribe")}</p>
+      </div>
       <select
         id="rss-destination"
-        className="rounded-lg border border-fill-secondary bg-background px-3 py-1 text-sm text-text"
+        className="shrink-0 rounded-lg border border-fill-secondary bg-background px-3 py-1 text-sm text-text"
         value={local ? "device" : "cloud"}
         onChange={(e) => setDestination(e.target.value === "device")}
       >
@@ -60,12 +63,16 @@ function revealFolder(folder: HTMLDetailsElement | null) {
 
 export function DeviceSources({ view }: { view: FeedViewType }) {
   const { t } = useTranslation()
-  const { items, feeds, folders } = useRss()
+  const { items, feeds, folders, classifying } = useRss()
   const menu = useDeviceMenu()
   const { filter } = useAgeFilter()
   const { by, order } = useFeedListSort()
   const filtered = new Set(feeds.filter((f) => matchesAge(f, filter)))
-  const groups = groupFeeds(feeds, folders)
+  const sorting = feeds.filter((f) => f.category == null && classifying.has(f.id))
+  const groups = groupFeeds(
+    feeds.filter((f) => !sorting.includes(f)),
+    folders,
+  )
   const feedId = useRouteParamsSelector((s) => s.feedId)
   const { run, busy } = useRssCommands()
   const [searchOpen, setSearchOpen] = useState(false)
@@ -88,6 +95,17 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
     button.scrollIntoView({ block: "center" })
     setLocating(undefined)
   }, [locating, feedId])
+
+  // Follow the selected source to its final folder without moving keyboard focus.
+  const activeFeed = feeds.find((f) => f.id === feedId)
+  const placement =
+    activeFeed && (classifying.has(activeFeed.id) ? null : (activeFeed.category ?? ""))
+  useLayoutEffect(() => {
+    const button = selectedFeed.current
+    if (!button || placement === undefined) return
+    revealFolder(button.closest("details"))
+    button.scrollIntoView({ block: "nearest" })
+  }, [feedId, placement])
 
   const [dragging, setDragging] = useState<string>()
   const [target, setTarget] = useState<string>()
@@ -241,6 +259,14 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
       {!filtered.size && (
         <p className="p-2 text-xs text-text-secondary">{t("feed_care.emptyFilter")}</p>
       )}
+      {sorting
+        .filter((f) => filtered.has(f))
+        .map((f) => (
+          <div key={f.id} role="status">
+            <span className="px-2.5 text-xs text-text-secondary">{t("smart.classifying")}</span>
+            {renderFeed(f)}
+          </div>
+        ))}
       {Array.from(groups, ([name, group], index) => {
         const members = group.filter(
           (f) =>

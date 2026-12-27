@@ -7,6 +7,7 @@ import type { BrowserWindow } from "electron"
 import { app, dialog, ipcMain, Notification, safeStorage } from "electron"
 import { join } from "pathe"
 
+import { renderArticle } from "./clip-browser"
 import { exportHtml } from "./html-export"
 import { apiClient } from "./lib/api-client"
 import { getManagedAuthCookies, getPreferredSessionTokenCookie } from "./lib/auth-cookies"
@@ -70,6 +71,7 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
           (input, init) => routedFetch("other", input, init),
           stop,
         ),
+      renderArticle,
     ))
   }
   const settings = () => store.get("alertSettings") ?? defaultAlertSettings

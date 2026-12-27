@@ -28,7 +28,7 @@ import { collectFolderHints } from "./folder-hints"
 import { discoverLocal } from "./rss-discovery"
 import { parseOpml } from "./rss-opml"
 import { compileRules } from "./rss-rules"
-import { cleanClipContent, clipId, clipKey, previewClip } from "./web-clip"
+import { cleanClipContent, clipId, clipKey, previewClip, type RenderArticle } from "./web-clip"
 
 const blocked = new BlockList()
 for (const [ip, bits] of [
@@ -211,6 +211,7 @@ export class RssDatabase {
   private queue: Promise<unknown> = Promise.resolve()
   private abort = new AbortController()
   private controllers = new Map<string, AbortController>()
+  private clipRequests = new Map<string, AbortController>()
   private hintRequests = new Map<string, AbortController>()
   private active = new Map<string, Promise<DeviceResult>>()
   constructor(
@@ -224,6 +225,7 @@ export class RssDatabase {
       feedId?: string,
     ) => ReturnType<typeof downloadText>,
     loadPhoto?: (url: string, stop: AbortSignal) => Promise<Buffer>,
+    private renderArticle?: RenderArticle,
   ) {
     this.db = new DatabaseSync(path)
     this.alerts = new AlertHistory(this.db)
@@ -314,7 +316,7 @@ export class RssDatabase {
     hooks?: RestoreHooks,
   ): DeviceResult {
     if (request.restore) {
-      if (this.active.size || this.photos.busy) return { error: "busy" }
+      if (this.active.size || this.clipRequests.size || this.photos.busy) return { error: "busy" }
       const highlights = restoreLibrary(
         this.db,
         this.protector,
@@ -768,22 +770,23 @@ export class RssDatabase {
     if (!row?.url) return { error: "invalid" }
     if (row.fullText) return { body: String(row.body) }
 
-    const { clip, reason } = await previewClip(
-      String(row.url),
-      this.download,
-      (url) => publicHost(url, true),
-      this.abort.signal,
-    )
-    if (!clip || this.abort.signal.aborted) return { error: "failed", reason }
     const { document } = parseHTML("<html><body></body></html>")
     const textOf = (html: string) => {
       document.body.innerHTML = html
       return (document.body.textContent ?? "").replace(/\s+/g, " ").trim()
     }
     const previous = textOf(String(row.body ?? ""))
+    const minLength = Math.max(80, previous.length + 30)
+    const { clip, reason } = await previewClip(
+      String(row.url),
+      this.download,
+      (url) => publicHost(url, true),
+      this.abort.signal,
+      { articleOnly: true, minLength, render: this.renderArticle },
+    )
+    if (!clip || this.abort.signal.aborted) return { error: "failed", reason }
     const text = textOf(clip.content)
-    if (text.length < Math.max(80, previous.length + 30))
-      return { error: "failed", reason: "empty" }
+    if (text.length < minLength) return { error: "failed", reason: "empty" }
 
     // A refresh, removal or clip may have changed the article while we were fetching it.
     const saved = this.db
@@ -817,23 +820,36 @@ export class RssDatabase {
       if (!row) return Promise.resolve({ error: "invalid" })
       return Promise.resolve({ body: this.htmlBody(req.id), address: String(row.url ?? "") })
     }
+    if (req.type === "cancelClip") {
+      this.clipRequests.get(req.ticket)?.abort()
+      return Promise.resolve({})
+    }
     if (req.type === "clipWeb") {
+      const controller = new AbortController()
+      const ticket = req.ticket
+      if (ticket) this.clipRequests.set(ticket, controller)
       return previewClip(
         req.url,
         this.download,
         (url) => publicHost(url, true),
-        this.abort.signal,
-      ).then((result) => {
-        if (result.clip) {
-          const found = this.findClip(result.clip.url)
-          result.alreadySaved = !!found?.star && found.clipTitle != null
-          if (found?.clipTitle != null) {
-            result.id = String(found.id)
-            result.clipTitle = String(found.clipTitle)
+        AbortSignal.any([this.abort.signal, controller.signal]),
+        { paste: req.paste, render: this.renderArticle },
+      )
+        .then((result) => {
+          if (controller.signal.aborted || this.abort.signal.aborted) return { canceled: true }
+          if (result.clip) {
+            const found = this.findClip(result.clip.url)
+            result.alreadySaved = !!found?.star && found.clipTitle != null
+            if (found?.clipTitle != null) {
+              result.id = String(found.id)
+              result.clipTitle = String(found.clipTitle)
+            }
           }
-        }
-        return result
-      })
+          return result
+        })
+        .finally(() => {
+          if (ticket) this.clipRequests.delete(ticket)
+        })
     }
     if (req.type === "saveClip") return this.saveClip(req.article, req.clipTitle)
     if (req.type === "renameClip") {
@@ -891,11 +907,16 @@ export class RssDatabase {
         return Promise.resolve({ error: "invalid" })
       const source = this.db
         .prepare(
-          "SELECT coalesce(sf.folder,'') AS folder FROM sources LEFT JOIN smart_folders sf ON sf.source=id WHERE id=?",
+          "SELECT sf.folder, sources.checked FROM sources LEFT JOIN smart_folders sf ON sf.source=id WHERE id=?",
         )
         .get(req.id)
       if (!source) return Promise.resolve({ error: "invalid" })
-      if (source.folder === req.folder) return Promise.resolve({})
+      // A late model reply must not override a manual move (including back to
+      // unclassified), a full reorganization, or a new subscription to the same URL.
+      const auto = req.autoChecked !== undefined
+      if (auto && (!req.folder || source.folder !== null || source.checked !== req.autoChecked))
+        return Promise.resolve({ changed: 0 })
+      if ((source.folder ?? "") === req.folder) return Promise.resolve({})
       const target = this.db
         .prepare("SELECT position FROM smart_folders WHERE folder=? ORDER BY position LIMIT 1")
         .get(req.folder)
@@ -911,9 +932,9 @@ export class RssDatabase {
           `INSERT INTO smart_folders(source,folder,topic,position,manual) VALUES(?,?,'',?,?)
          ON CONFLICT(source) DO UPDATE SET folder=excluded.folder,position=excluded.position,manual=excluded.manual`,
         )
-        .run(req.id, req.folder, Number(target?.position ?? 0), Number(!!req.folder))
+        .run(req.id, req.folder, Number(target?.position ?? 0), Number(!auto && !!req.folder))
       this.notify()
-      return Promise.resolve({})
+      return Promise.resolve(auto ? { changed: 1 } : {})
     }
     if (req.type === "cancelFolderHints") {
       this.hintRequests.get(req.ticket)?.abort()
@@ -1324,7 +1345,7 @@ export class RssDatabase {
   }
   private enqueue(id: string, add?: { url: URL; title?: string; view: number }, replacement?: URL) {
     const existing = this.active.get(id)
-    if (existing) return existing
+    if (existing) return add ? existing.then((r) => ({ ...r, added: false })) : existing
     const controller = new AbortController()
     this.controllers.set(id, controller)
     const { signal } = controller
@@ -1422,6 +1443,9 @@ export class RssDatabase {
                 previousUrls.set(String(entry.url), String(entry.id))
               }
             }
+            // The discovered URL can also be reached via a different website URL.
+            if (add && this.db.prepare("SELECT 1 FROM sources WHERE id=?").get(key))
+              return { id: key }
             this.atomic(() => {
               this.db
                 .prepare(
@@ -1472,7 +1496,7 @@ export class RssDatabase {
               )
             })
             this.notify(batch)
-            return { id: key }
+            return add ? { id: key, added: true } : { id: key }
           }
           this.notify()
           return { id }

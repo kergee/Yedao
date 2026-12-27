@@ -126,7 +126,7 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
               </ShadowDOM>
             )}
             {!showTranscript && kind === "excerpt" && sourceUrl && (
-              <LoadFullText key={entryId} entryId={entryId} />
+              <LoadFullText key={entryId} entryId={entryId} url={sourceUrl} />
             )}
           </ErrorBoundary>
         </div>

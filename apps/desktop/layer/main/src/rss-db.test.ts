@@ -316,6 +316,38 @@ describe("feed maintenance", () => {
     expect(db.snapshot().items).toEqual(before)
     expect(download).not.toHaveBeenCalled()
   })
+  it("allows one automatic move for a freshly added source and never pins it", async () => {
+    const { db } = create()
+    const [saved, concurrent] = await Promise.all([
+      db.handle({ type: "add", url }),
+      db.handle({ type: "add", url }),
+    ])
+    expect(saved.added).toBe(true)
+    expect(concurrent.added).toBe(false)
+    const id = saved.id!
+    expect((await db.handle({ type: "add", url })).added).toBeFalsy()
+    const autoChecked = db.snapshot().feeds[0]!.checked
+    const move = (folder: string, stamp = autoChecked) =>
+      db.handle({ type: "moveFeed", id, folder, autoChecked: stamp })
+    expect((await move("Unlisted")).error).toBe("invalid")
+    const other = (await db.handle({ type: "add", url: "https://other.org/feed" })).id!
+    await db.handle({
+      type: "folder", name: "Tech", action: "create",
+    })
+    expect(await move("Tech", autoChecked - 1)).toEqual({ changed: 0 })
+    expect(await move("Tech")).toEqual({ changed: 1 })
+    expect(db.snapshot().feeds.find((f) => f.id === id)).toMatchObject({
+      category: "Tech", manualFolder: 0,
+    })
+    const manual = (folder: string) => db.handle({ type: "moveFeed", id: other, folder })
+    const check = db.snapshot().feeds.find((f) => f.id === other)!.checked
+    await manual("Tech")
+    await manual("")
+    expect(await db.handle({ type: "moveFeed", id: other, folder: "Tech", autoChecked: check }))
+      .toEqual({ changed: 0 })
+    expect(db.snapshot().feeds.find((f) => f.id === other)?.category).toBe("")
+  })
+
   it("can place newly subscribed feeds into existing folders", async () => {
     const { db } = create()
     const id = (await db.handle({ type: "add", url })).id!

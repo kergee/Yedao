@@ -1,7 +1,7 @@
 import { Button } from "@follow/components/ui/button/index.js"
 import { Input } from "@follow/components/ui/input/index.js"
 import { IN_ELECTRON } from "@follow/shared/constants"
-import type { DeviceResult, WebClip } from "@follow/shared/device-rss"
+import type { ClipPaste, DeviceResult, WebClip } from "@follow/shared/device-rss"
 import { CLIP_TITLE_LIMIT } from "@follow/shared/device-rss"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -49,17 +49,31 @@ function ClipDialog({ initial }: { initial: string }) {
   const [target, setTarget] = useState(initial)
   const [attempt, retry] = useState(0)
   const [result, setResult] = useState<DeviceResult>()
+  const [pasteOpen, setPasteOpen] = useState(false)
+  const [paste, setPaste] = useState<ClipPaste>()
+  const preview = (selection?: ClipPaste) => {
+    const url = webAddress(input)
+    setPasteOpen(false)
+    setPaste(selection)
+    setTarget(url)
+    setResult(url ? undefined : { reason: "invalid" })
+    retry((n) => n + 1)
+  }
   const [saving, setSaving] = useState<"star" | "html">()
   useEffect(() => {
     if (!target) return
     let active = true
-    void deviceRequest({ type: "clipWeb", url: target }).then((res) => {
+    let pending = true
+    const ticket = crypto.randomUUID()
+    void deviceRequest({ type: "clipWeb", url: target, paste, ticket }).then((res) => {
+      pending = false
       if (active) setResult(res)
     })
     return () => {
       active = false
+      if (pending) void deviceRequest({ type: "cancelClip", ticket })
     }
-  }, [target, attempt])
+  }, [target, attempt, paste])
   const loading = !!target && !result
   const clip = result?.clip
   const message = () => {
@@ -72,6 +86,8 @@ function ClipDialog({ initial }: { initial: string }) {
         return t("clip.format")
       case "timeout":
         return t("feed_care.timeout")
+      case "xArticle":
+        return t("clip.xArticle")
       case "empty":
         return t("clip.empty")
       case "size":
@@ -87,10 +103,7 @@ function ClipDialog({ initial }: { initial: string }) {
         onSubmit={(event) => {
           event.preventDefault()
           if (loading || saving) return
-          const url = webAddress(input)
-          setTarget(url)
-          setResult(url ? undefined : { reason: "invalid" })
-          retry((n) => n + 1)
+          preview()
         }}
       >
         <Input
@@ -102,6 +115,8 @@ function ClipDialog({ initial }: { initial: string }) {
           disabled={!!saving}
           onChange={(e) => {
             setInput(e.currentTarget.value)
+            setPasteOpen(false)
+            setPaste(undefined)
             setTarget("")
             setResult(undefined)
           }}
@@ -115,10 +130,38 @@ function ClipDialog({ initial }: { initial: string }) {
         >
           {t("discover.preview")}
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          buttonClassName="shrink-0 whitespace-nowrap"
+          data-testid="clip-paste-toggle"
+          disabled={!!saving || !webAddress(input)}
+          aria-expanded={pasteOpen}
+          onClick={() => setPasteOpen(!pasteOpen)}
+        >
+          {t("clip.paste")}
+        </Button>
       </form>
-      {loading ? (
+      {pasteOpen ? (
+        <textarea
+          autoFocus
+          data-testid="clip-paste"
+          className="w-full resize-none rounded-xl border border-fill-secondary bg-transparent p-3 text-sm"
+          aria-label={t("clip.paste")}
+          placeholder={t("clip.pasteHint")}
+          rows={3}
+          value=""
+          onChange={() => {}}
+          onPaste={(event) => {
+            event.preventDefault()
+            const text = event.clipboardData.getData("text/plain")
+            const html = event.clipboardData.getData("text/html")
+            preview({ text, html: html.length <= 4_000_000 ? html : "" })
+          }}
+        />
+      ) : loading ? (
         <p role="status" className="text-sm text-text-secondary">
-          {t("clip.loading")}
+          {t("clip.reading")}
         </p>
       ) : clip ? (
         <ClipResult
@@ -180,6 +223,11 @@ function ClipResult({
   }
   return (
     <>
+      {clip.isXPost && (
+        <p role="note" className="text-sm text-text-secondary" data-testid="clip-post-notice">
+          {t("clip.xPost")}
+        </p>
+      )}
       <div
         className="max-h-[40vh] overflow-y-auto rounded-xl border border-fill-secondary p-4"
         data-testid="clip-preview"
@@ -189,6 +237,7 @@ function ClipResult({
           {[
             clip.source,
             clip.author,
+            clip.rendered ? t("clip.rendered") : "",
             clip.published ? new Date(clip.published).toLocaleDateString() : "",
             clip.imageCount ? t("clip.photos", { count: clip.imageCount }) : "",
           ]

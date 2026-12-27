@@ -126,7 +126,16 @@ export async function routedFetch(
     try {
       return await send(input, init, quick)
     } catch (error) {
-      if (init.signal?.aborted || !connectionFailure(error)) throw error
+      // Anonymous, read-only image downloads can also retry a connection reset.
+      const resetPhoto =
+        service === "other" &&
+        (init.method ?? "GET") === "GET" &&
+        !init.body &&
+        init.credentials === "omit" &&
+        ["ECONNRESET", "UND_ERR_SOCKET"].includes(
+          (error as { cause?: { code?: string } })?.cause?.code ?? "",
+        )
+      if (init.signal?.aborted || (!connectionFailure(error) && !resetPhoto)) throw error
       const proxy = await findProxy(address)
       if (!proxy) throw error
       return send(input, init, proxyAgent(proxy))

@@ -20,16 +20,22 @@ import { ROUTE_FEED_PENDING } from "~/constants/app"
 import { navigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { useRouteParams } from "~/hooks/biz/useRouteParams"
 
+import { useDesktopByok } from "./desktop-byok"
+import { generate } from "./device-generation"
 import { deviceRequest as request, useDeviceFlags } from "./device-rule-settings"
+import { matchesAge, useAgeFilter } from "./feed-age"
 import { discoverAgain, useCandidates } from "./feed-discovery"
 import { useOfflinePhotos } from "./offline-photos"
-import { expandIds, folderId, folderName, groupFeeds } from "./smart-folders"
+import { chooseExistingFolder, expandIds, folderId, folderName, groupFeeds } from "./smart-folders"
 const key = "byok:rss-destination"
-export const useRss = create<DeviceSnapshot & { local: boolean }>(() => ({
-  feeds: [],
-  items: [],
-  local: IN_ELECTRON && localStorage.getItem(key) !== "cloud",
-}))
+export const useRss = create<DeviceSnapshot & { local: boolean; classifying: ReadonlySet<string> }>(
+  () => ({
+    feeds: [],
+    items: [],
+    classifying: new Set<string>(),
+    local: IN_ELECTRON && localStorage.getItem(key) !== "cloud",
+  }),
+)
 export function setDestination(local: boolean) {
   localStorage.setItem(key, local ? "device" : "cloud")
   useRss.setState({ local })
@@ -91,6 +97,7 @@ export async function reload() {
   const version = ++generation
   const { data } = await request({ type: "list" })
   if (data && version === generation) hydrate(data)
+  return data
 }
 export async function setEntryHidden(id: string, hidden: boolean) {
   if (!isDeviceId(id)) return false
@@ -205,7 +212,57 @@ export function useRssStartup() {
     return () => dispose()
   }, [loggedIn])
 }
-function showFeed(id: string) {
+function setClassifying(id: string, active: boolean) {
+  useRss.setState((state) => {
+    const classifying = new Set(state.classifying)
+    if (active) classifying.add(id)
+    else classifying.delete(id)
+    return { classifying }
+  })
+}
+
+async function classifySubscription(id: string, data: DeviceSnapshot) {
+  const feed = data.feeds.find((f) => f.id === id)
+  if (!feed || feed.category != null) return
+  const provider = useDesktopByok.getState()
+  const enabled = provider.enabled && !!provider.model && !!provider.active
+  const pending = translate("smart.pending")
+  const saved = translate("device_rss.saved")
+  if (!enabled || ![...groupFeeds(data.feeds, data.folders).keys()].some(Boolean)) {
+    toast.success(saved, { description: pending })
+    return
+  }
+  setClassifying(id, true)
+  try {
+    const folder = await chooseExistingFolder(feed, data, (system, content) =>
+      generate(system, content, false, AbortSignal.timeout(20000), "organize"),
+    )
+    const current = useDesktopByok.getState()
+    const selection = useRss.getState().feeds.find((f) => f.id === id)
+    if (!selection || selection.category != null) return
+    if (
+      !folder ||
+      !current.enabled ||
+      current.active !== provider.active ||
+      current.model !== provider.model ||
+      current.url !== provider.url
+    ) {
+      toast.success(saved, { description: pending })
+      return
+    }
+    const result = await request({ type: "moveFeed", id, folder, autoChecked: feed.checked })
+    if (result.changed === 1) await reload()
+    if (result.changed !== 0)
+      toast.success(saved, { description: result.changed ? folder : pending })
+  } finally {
+    setClassifying(id, false)
+  }
+}
+
+function showFeed(id: string, data: DeviceSnapshot) {
+  const feed = data.feeds.find((f) => f.id === id)
+  if (feed && !matchesAge(feed, useAgeFilter.getState().filter))
+    useAgeFilter.setState({ filter: "all" })
   navigateEntry({ feedId: id, view: FeedViewType.Articles })
 }
 export function useRssCommands() {
@@ -236,10 +293,13 @@ export function useRssCommands() {
         )
         return
       }
-      await reload()
+      const snapshot = await reload()
       if (input.type === "add" && result.id) {
-        toast.success(t("device_rss.saved"))
-        showFeed(result.id)
+        const data = snapshot ?? useRss.getState()
+        showFeed(result.id, data)
+        // Open immediately. A slow provider must not block reading or later hijack navigation.
+        if (result.added) void classifySubscription(result.id, data)
+        else toast.success(t("device_rss.saved"))
       }
       return result
     } finally {
