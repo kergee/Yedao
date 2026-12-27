@@ -44,8 +44,8 @@ class AppManagerStatic {
   }
 
   private onReady() {
-    registerDesktopRss(() => WindowManager.getMainWindow())
-    registerDesktopByok(() => WindowManager.getMainWindow())
+    const getUsage = registerDesktopRss(() => WindowManager.getMainWindow())
+    registerDesktopByok(() => WindowManager.getMainWindow(), getUsage)
     this.setupAppVisuals()
     this.setupSystemConfigs()
     this.runCronJobs()

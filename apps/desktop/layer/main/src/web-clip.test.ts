@@ -290,7 +290,10 @@ describe("web clips", () => {
     const db = create(load)
     const clip = parseClip(html, url)
     const first = await db.handle({ type: "saveClip", article: clip })
-    expect(first).toMatchObject({ added: true, stats: { total: 1, failed: 1 } })
+    expect(first).toMatchObject({ added: true, progress: { total: 1, state: "running" } })
+    await vi.waitFor(() =>
+      expect(db.photos.status(first.id!, "status")).toMatchObject({ state: "failed", failed: 1 }),
+    )
     const second = await db.handle({
       type: "saveClip",
       article: { ...clip, title: "Another title", url: url + "/?utm_source=mail#p" },
@@ -299,8 +302,11 @@ describe("web clips", () => {
       added: false,
       alreadySaved: true,
       id: first.id,
-      stats: { total: 1, failed: 0 },
+      progress: { total: 1, state: "running" },
     })
+    await vi.waitFor(() =>
+      expect(db.photos.status(first.id!, "status")).toMatchObject({ state: "complete", saved: 1 }),
+    )
     expect(db.htmlEntries()).toMatchObject([{ author: "Ada", title: "Local archive" }])
     expect(db.snapshot().items).toMatchObject([{ star: 1, read: 1 }])
     expect(db.snapshot().feeds).toHaveLength(0)

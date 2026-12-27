@@ -17,7 +17,7 @@ import { join } from "pathe"
 
 import type { Profile, Turn } from "./byok-api"
 import { complete, listModels, profile, synthesize, transcribe } from "./byok-api"
-import { UsageLedger } from "./byok-usage"
+import type { UsageLedger } from "./byok-usage"
 
 export type Device = {
   enabled: boolean
@@ -62,10 +62,12 @@ export function providerStorage() {
   }
   return { read, store }
 }
-export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
+export function registerDesktopByok(
+  getWindow: () => BrowserWindow | null,
+  getUsage: () => UsageLedger,
+) {
   const { read, store } = providerStorage()
-  const ledger = new UsageLedger(join(app.getPath("userData"), "byok-usage.sqlite"))
-  app.once("will-quit", () => ledger.close())
+
   ipcMain.handle("desktop-byok", async (event, req: Request) => {
     const frame = event.senderFrame
     if (
@@ -76,7 +78,7 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
     )
       return { error: "access" }
     try {
-      if (req.type === "usage") return { usage: ledger.read(req.period) }
+      if (req.type === "usage") return { usage: getUsage().read(req.period) }
       if (req.type === "abort") {
         pending.get(req.id)?.abort()
         return {}
@@ -117,7 +119,7 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
             AbortSignal.timeout(30000),
             undefined,
             true,
-            (usage) => ledger.record(candidate.model, "test", usage),
+            (usage) => getUsage().record(candidate.model, "test", usage),
           )
           return { ok: true }
         }
@@ -165,7 +167,7 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
               }
             }
             const text = await complete(config, req.messages, signal, undefined, false, (usage) =>
-              ledger.record(config.model, req.feature ?? "other", usage),
+              getUsage().record(config.model, req.feature ?? "other", usage),
             )
             if (req.cache && text.length < 250000 && safeStorage.isEncryptionAvailable()) {
               try {
@@ -191,7 +193,7 @@ export function registerDesktopByok(getWindow: () => BrowserWindow | null) {
             AbortSignal.any([controller.signal, AbortSignal.timeout(150000)]),
             (text) => frame.send("desktop-byok-delta", req.id, text),
             false,
-            (usage) => ledger.record(config.model, "chat", usage),
+            (usage) => getUsage().record(config.model, "chat", usage),
           )
           return { ok: true }
         } finally {

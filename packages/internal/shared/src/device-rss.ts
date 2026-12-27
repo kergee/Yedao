@@ -185,7 +185,15 @@ export type WebClip = HtmlArticle & {
   rendered?: boolean
 }
 
+export type PhotoProgress = {
+  total: number
+  saved: number
+  failed: number
+  state: "running" | "complete" | "failed" | "canceled"
+}
+
 export type DeviceRequest =
+  | { type: "clipPhotos"; id: string; action: "status" | "retry" | "cancel" }
   | { type: "clipWeb"; url: string; paste?: ClipPaste; ticket?: string }
   | { type: "cancelClip"; ticket: string }
   | { type: "saveClip"; article: WebClip; clipTitle?: string }
@@ -246,6 +254,7 @@ export type DeviceRequest =
   | { type: "read" | "star"; ids: string[]; value: boolean }
 export type FolderHint = { host: string; description?: string }
 export type DeviceResult = {
+  progress?: PhotoProgress
   folderHints?: Record<string, FolderHint>
   htmlCount?: number
   matchingIds?: string[]

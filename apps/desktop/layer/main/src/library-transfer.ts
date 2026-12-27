@@ -4,6 +4,7 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 
 import type { SpotlightRule } from "@follow/shared/spotlight"
 
+import { validUsageRow } from "./byok-usage"
 import { imageKey, imageType } from "./offline-photos"
 import { webURL } from "./rss-content"
 import { compileRules } from "./rss-rules"
@@ -27,6 +28,7 @@ const tables = [
   "device_matches",
   "offline_images",
   "removed_items",
+  "usage_daily",
 ]
 const magic = Buffer.from("FOLOBYOK1")
 export type Extras = { client: string; native: string }
@@ -94,12 +96,11 @@ export function exportLibrary(
           write(payload.slice(i, i + 4 * 1024 * 1024))
       } else write(highlights)
       for (const table of tables) {
-        if (table === "removed_items" && !db.prepare("SELECT 1 FROM removed_items LIMIT 1").get())
-          continue
         const names = columns(db, table)
         const secret = field(table)
         write([table, names])
-        for (const row of db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).iterate()) {
+        const order = table === "usage_daily" ? "day,feature,model" : "rowid"
+        for (const row of db.prepare(`SELECT * FROM ${table} ORDER BY ${order}`).iterate()) {
           write(
             names.map((name) => {
               const v = row[name]
@@ -221,14 +222,16 @@ export function restoreLibrary(
       }
       db.exec("BEGIN IMMEDIATE")
       try {
-        for (const table of tables.toReversed()) db.exec(`DELETE FROM ${table}`)
-        db.exec("DELETE FROM cooldown")
+        // Older backups did not contain token history. Keep it unless the archive supplies it.
+        for (const table of tables.toReversed())
+          if (table !== "usage_daily") db.exec(`DELETE FROM ${table}`)
+        db.exec("DELETE FROM cooldown; DELETE FROM paused_photos")
         let complete = false
         for (const table of tables) {
           let names = columns(db, table)
           const header = read()
-          // The optional final table was introduced in 1.0.16.
-          if (table === "removed_items" && header === "complete") {
+          // 1.0.16 introduced removed_items, 1.0.26 appends usage_daily.
+          if ((table === "removed_items" || table === "usage_daily") && header === "complete") {
             complete = true
             break
           }
@@ -241,6 +244,7 @@ export function restoreLibrary(
           )
             names = names.slice(0, -1)
           if (schema !== JSON.stringify([table, names])) throw new Error("schema")
+          if (table === "usage_daily") db.exec("DELETE FROM usage_daily")
           const insert = db.prepare(
             `INSERT INTO ${table} (${names.map((name) => '"' + name + '"').join(",")}) VALUES(${names.map(() => "?").join(",")})`,
           )
@@ -269,6 +273,7 @@ export function restoreLibrary(
               if (typeof v === "number" || typeof v === "string" || v === null) return v
               throw new Error("column")
             })
+            if (table === "usage_daily" && !validUsageRow(row)) throw new Error("usage")
             insert.run(...row)
           }
           if (table === "items" && !names.includes("clipTitle"))

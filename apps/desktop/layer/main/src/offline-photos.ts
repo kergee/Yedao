@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 
+import type { PhotoProgress } from "@follow/shared/device-rss"
 import { parseHTML } from "linkedom"
 
 import { webURL } from "./rss-content"
@@ -80,7 +81,10 @@ export async function fetchPhoto(
 }
 
 export class OfflinePhotos {
-  private active = new Map<string, Promise<boolean>>()
+  private active = new Map<
+    string,
+    { control: AbortController; result: Promise<boolean>; users: number }
+  >()
   private retry = new Map<string, number>()
   private timer?: ReturnType<typeof setTimeout>
   private stop = new AbortController()
@@ -90,6 +94,7 @@ export class OfflinePhotos {
     private changed: () => void,
     private load?: (url: string, stop: AbortSignal) => Promise<Buffer>,
   ) {
+    db.exec("CREATE TABLE IF NOT EXISTS paused_photos(item TEXT PRIMARY KEY)")
     db.exec(
       "CREATE TABLE IF NOT EXISTS offline_images(id TEXT PRIMARY KEY,url TEXT UNIQUE NOT NULL,mime TEXT NOT NULL,data BLOB NOT NULL)",
     )
@@ -100,6 +105,8 @@ export class OfflinePhotos {
   close() {
     clearTimeout(this.timer)
     this.stop.abort()
+    for (const task of this.active.values()) task.control.abort()
+    this.background.clear()
   }
   index() {
     return Object.fromEntries(
@@ -132,66 +139,185 @@ export class OfflinePhotos {
     if (!this.load || this.stop.signal.aborted) return
     clearTimeout(this.timer)
     this.timer = setTimeout(() => {
-      void this.favorites(false).catch(() => {})
+      if (this.db.isTransaction) return this.schedule()
+      for (const row of this.db
+        .prepare(
+          "SELECT id,body FROM items WHERE star>0 AND body LIKE '%<img%' AND id NOT IN (SELECT item FROM paused_photos)",
+        )
+        .all()) {
+        const id = String(row.id)
+        if (!this.background.has(id)) this.start(id, String(row.body), false)
+      }
     }, 350)
   }
-  favorites(force = true) {
-    const urls = new Set<string>()
+  private urls(body: string) {
     const { document } = parseHTML("<html><body></body></html>")
+    document.body.innerHTML = body
+    const urls = Array.from(document.body.querySelectorAll("img[src]"), (img) =>
+      img.getAttribute("src")!,
+    ).filter(Boolean)
+    return [...new Set(urls)]
+  }
+  private missing(urls: string[]) {
+    const has = this.db.prepare("SELECT 1 FROM offline_images WHERE url=?")
+    return urls.filter((url) => !has.get(url))
+  }
+  private readonly background = new Map<
+    string,
+    { control: AbortController; progress: PhotoProgress }
+  >()
+  status(id: string, action: "status" | "retry" | "cancel"): PhotoProgress | undefined {
+    const current = this.background.get(id)
+    if (current && action !== "cancel") return { ...current.progress }
+    const row = this.db.prepare("SELECT body,description FROM items WHERE id=? AND star>0").get(id)
+    if (!row) return
+    const body = String(row.body || row.description || "")
+    if (action === "retry") return this.start(id, body)
+    if (action === "cancel" && current) {
+      this.db.prepare("INSERT OR IGNORE INTO paused_photos VALUES(?)").run(id)
+      current.control.abort()
+      this.background.delete(id)
+    }
+    const urls = this.urls(body)
+    const missing = this.missing(urls).length
+    const paused = !!this.db.prepare("SELECT 1 FROM paused_photos WHERE item=?").get(id)
+    return {
+      total: urls.length,
+      saved: urls.length - missing,
+      failed: paused ? 0 : missing,
+      state: !missing ? "complete" : paused ? "canceled" : "failed",
+    }
+  }
+  forget(id: string) {
+    this.background.get(id)?.control.abort()
+    this.background.delete(id)
+    this.db.prepare("DELETE FROM paused_photos WHERE item=?").run(id)
+  }
+  start(id: string, body: string, force = true): PhotoProgress {
+    const existing = this.background.get(id)
+    if (existing) return { ...existing.progress }
+    if (force) this.db.prepare("DELETE FROM paused_photos WHERE item=?").run(id)
+    const urls = this.urls(body)
+    const pending = this.missing(urls)
+    const progress: PhotoProgress = {
+      total: urls.length,
+      saved: urls.length - pending.length,
+      failed: 0,
+      state: pending.length ? "running" : "complete",
+    }
+    if (!pending.length) return progress
+    const control = new AbortController()
+    const job = { control, progress }
+    this.background.set(id, job)
+    void this.prepare(pending, force, control.signal, (ok) => {
+      if (ok) progress.saved++
+      else progress.failed++
+    })
+      .catch(() => {})
+      .finally(() => {
+        if (this.background.get(id) === job) this.background.delete(id)
+      })
+    return { ...progress }
+  }
+  favorites() {
+    const urls = new Set<string>()
     for (const row of this.db
       .prepare("SELECT body FROM items WHERE star>0 AND body LIKE '%<img%'")
       .iterate()) {
-      document.body.innerHTML = String(row.body)
-      for (const img of document.body.querySelectorAll("img[src]")) {
-        const src = img.getAttribute("src")
-        if (src) urls.add(src)
-      }
+      for (const url of this.urls(String(row.body))) urls.add(url)
     }
-    return this.prepare([...urls], force)
+    return this.prepare([...urls])
   }
-  async prepare(input: string[], force = true) {
+  async prepare(
+    input: string[],
+    force = true,
+    signal = this.stop.signal,
+    step?: (ok: boolean) => void,
+  ) {
     this.jobs++
+    let added = 0
     try {
       const urls = [...new Set(input)]
       let failed = 0,
-        added = 0
+        next = 0
       const has = this.db.prepare("SELECT 1 FROM offline_images WHERE url=?")
       const worker = async () => {
-        while (urls.length && !this.stop.signal.aborted) {
-          const src = urls.shift()!
-          if (has.get(src)) continue
-          if (!force && (this.retry.get(src) ?? 0) > Date.now()) {
-            failed++
+        while (next < urls.length && !this.stop.signal.aborted && !signal.aborted) {
+          const src = urls[next++]!
+          if (has.get(src)) {
+            step?.(true)
             continue
           }
-          let task = this.active.get(src)
-          if (!task) {
-            task = this.download(src).finally(() => this.active.delete(src))
-            this.active.set(src, task)
+          if (!force && (this.retry.get(src) ?? 0) > Date.now()) {
+            failed++
+            step?.(false)
+            continue
           }
-          if (await task) added++
+          const ok = await this.acquire(src, signal)
+          if (ok) added++
           else failed++
+          if (!signal.aborted) step?.(ok)
         }
       }
-      await Promise.all(Array.from({ length: 4 }, worker))
-      if (added && !this.stop.signal.aborted) this.changed()
-      return { total: new Set(input).size, failed }
+      await Promise.all(Array.from({ length: Math.min(4, urls.length) }, worker))
+      return { total: urls.length, failed }
     } finally {
       this.jobs--
+      if (added && !this.stop.signal.aborted) this.changed()
     }
   }
-  private async download(src: string) {
+
+  // Downloads are shared by clips, HTML export and printing. Only the last
+  // consumer can stop an in-flight request, and all jobs share four slots.
+  private slots = 0
+  private waiting: Array<() => void> = []
+  private async acquire(src: string, signal: AbortSignal) {
+    let flight = this.active.get(src)
+    if (!flight || flight.control.signal.aborted) {
+      const control = new AbortController()
+      const result = this.limited(src, control.signal).finally(() => {
+        if (this.active.get(src)?.control === control) this.active.delete(src)
+      })
+      flight = { control, result, users: 0 }
+      this.active.set(src, flight)
+    }
+    const task = flight
+    task.users++
+    const release = () => {
+      if (--task.users === 0) task.control.abort()
+    }
+    signal.addEventListener("abort", release, { once: true })
+    try {
+      return await task.result
+    } finally {
+      signal.removeEventListener("abort", release)
+      if (!signal.aborted) release()
+    }
+  }
+  private async limited(src: string, signal: AbortSignal) {
+    if (this.slots >= 4) await new Promise<void>((resolve) => this.waiting.push(resolve))
+    else this.slots++
+    try {
+      if (signal.aborted || this.stop.signal.aborted) return false
+      return await this.download(src, signal)
+    } finally {
+      const next = this.waiting.shift()
+      if (next) next()
+      else this.slots--
+    }
+  }
+  private async download(src: string, signal: AbortSignal) {
     try {
       if (!this.load) throw new Error("unavailable")
-      const data = await this.load(webURL(src).href, this.stop.signal)
-      if (this.stop.signal.aborted) return false
+      const data = await this.load(webURL(src).href, signal)
+      if (this.stop.signal.aborted || signal.aborted) return false
       this.db
         .prepare("INSERT OR IGNORE INTO offline_images VALUES(?,?,?,?)")
         .run(imageKey(src), src, imageType(data), data)
       this.retry.delete(src)
       return true
     } catch {
-      this.retry.set(src, Date.now() + 30 * 60 * 1000)
+      if (!signal.aborted) this.retry.set(src, Date.now() + 30 * 60 * 1000)
       return false
     }
   }

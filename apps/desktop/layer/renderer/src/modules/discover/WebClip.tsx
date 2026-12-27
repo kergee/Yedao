@@ -13,6 +13,8 @@ import { deviceRequest } from "~/lib/device-rule-settings"
 import { exportHtml } from "~/lib/html-export"
 import { ReadingStyleOption } from "~/modules/entry-content/components/HtmlExportOptions"
 
+import { ClipPhotoProgress } from "./ClipPhotoProgress"
+
 function webAddress(input: string) {
   const s = input.trim()
   if (/^https?:\/\//i.test(s)) return s
@@ -195,7 +197,6 @@ function ClipResult({
   const { t } = useTranslation()
   const [keepStyle, setKeepStyle] = useState(true)
   const [saved, setSaved] = useState<DeviceResult>()
-  const missing = saved?.stats?.failed || 0
   const [title, setTitle] = useState(initial.clipTitle ?? "")
   const [savedTitle, setSavedTitle] = useState(initial.clipTitle ?? "")
   const [savedId, setSavedId] = useState(initial.alreadySaved ? initial.id : undefined)
@@ -206,7 +207,7 @@ function ClipResult({
     setSaving("star")
     try {
       const clipTitle = title.trim()
-      const renameOnly = savedId && !missing
+      const renameOnly = savedId
       const res = await deviceRequest(
         renameOnly
           ? { type: "renameClip", id: savedId, title: clipTitle }
@@ -217,7 +218,7 @@ function ClipResult({
         setSavedId(res.id)
         setSavedTitle(clipTitle)
         setRenamed(!!renameOnly)
-        await reload()
+        void reload()
       }
     } finally {
       setSaving()
@@ -269,7 +270,7 @@ function ClipResult({
       </label>
       <p role="status" className="text-sm text-text-secondary" data-testid="clip-status">
         {saving === "star"
-          ? done && !missing
+          ? done
             ? t("clip.rename")
             : t("clip.saving")
           : saved?.error
@@ -278,16 +279,15 @@ function ClipResult({
               ? t("clip.renamed")
               : done && changed
                 ? t("clip.reset")
-                : missing
-                  ? t("clip.missing", { count: missing })
-                  : saved?.reason === "hidden"
-                    ? t("clip.hidden")
-                    : saved?.id && !saved.alreadySaved
-                      ? t("clip.saved")
-                      : done
-                        ? t("clip.already")
-                        : t("clip.hint")}
+                : saved?.reason === "hidden"
+                  ? t("clip.hidden")
+                  : saved?.id && !saved.alreadySaved
+                    ? t("clip.saved")
+                    : done
+                      ? t("clip.already")
+                      : t("clip.hint")}
       </p>
+      {savedId && <ClipPhotoProgress key={savedId} id={savedId} initial={saved?.progress} />}
       <ReadingStyleOption checked={keepStyle} onChange={setKeepStyle} />
       <div className="flex flex-wrap justify-end gap-2">
         <Button
@@ -308,7 +308,7 @@ function ClipResult({
         </Button>
         <Button
           data-testid="clip-star"
-          disabled={!!saving || (done && !missing && !changed)}
+          disabled={!!saving || (done && !changed)}
           isLoading={saving === "star"}
           onClick={() => void save()}
         >
@@ -317,13 +317,7 @@ function ClipResult({
               done ? "i-mgc-star-cute-fi mr-1.5 size-4" : "i-mgc-star-cute-re mr-1.5 size-4"
             }
           />
-          {missing
-            ? t("clip.retry")
-            : done && changed
-              ? t("device_menu.save")
-              : done
-                ? t("clip.done")
-                : t("clip.star")}
+          {done && changed ? t("device_menu.save") : done ? t("clip.done") : t("clip.star")}
         </Button>
       </div>
     </>

@@ -19,6 +19,7 @@ import { parseHTML } from "linkedom"
 
 import type { RestoreHooks } from "./library-transfer"
 import { exportLibrary, restoreLibrary } from "./library-transfer"
+import { UsageLedger } from "./byok-usage"
 import { AlertHistory } from "./local-alerts"
 import { OfflinePhotos } from "./offline-photos"
 import { archiveURL, canonicalLink, fetchArchive, fetchPost } from "./rss-archive"
@@ -116,6 +117,7 @@ type Protector = {
   decryptString: (bytes: Buffer) => string
 }
 export class RssDatabase {
+  readonly usage: UsageLedger
   readonly alerts: AlertHistory
   readonly photos: OfflinePhotos
   private db: DatabaseSync
@@ -126,10 +128,12 @@ export class RssDatabase {
     if (!this.db.isTransaction) throw new Error("expired")
     if (!commit) {
       this.db.exec("ROLLBACK")
+      this.usage.flush()
       return
     }
     const rules = compileRules(this.readRules())
     this.db.exec("COMMIT")
+    this.usage.flush()
     this.afterRestore(rules)
   }
   private afterRestore(rules = compileRules(this.readRules())) {
@@ -233,6 +237,7 @@ export class RssDatabase {
   ) {
     if (readWechat) this.wechat = new WechatFeeds(readWechat, this.download, publicHost)
     this.db = new DatabaseSync(path)
+    this.usage = new UsageLedger(this.db, path)
     this.alerts = new AlertHistory(this.db)
     this.photos = new OfflinePhotos(this.db, () => this.notify(), loadPhoto)
     this.db.exec(`PRAGMA journal_mode=WAL;
@@ -503,17 +508,12 @@ export class RssDatabase {
     })
     this.notify()
     const body = existing && !enrich ? oldBody : content
-    const { document } = parseHTML("<html><body></body></html>")
-    document.body.innerHTML = body
-    const urls = Array.from(document.body.querySelectorAll("img[src]"), (el) =>
-      el.getAttribute("src")!,
-    ).filter(Boolean)
-    const stats = await this.photos.prepare(urls)
+    const progress = this.photos.start(id, body)
     return {
       id,
       added: !existing,
       alreadySaved: !!existing?.star && existing.clipTitle != null,
-      stats,
+      progress,
       reason: existing?.hiddenAt || existing?.blocked ? "hidden" : undefined,
     }
   }
@@ -755,6 +755,7 @@ export class RssDatabase {
         }
         if (!remove.run(id, hiddenAt, star, Number(req.includeStarred === true)).changes) continue
         // Keep only opaque IDs so the next feed refresh or history import cannot undo deletion.
+        this.photos.forget(id)
         remember.run(id)
         for (const { remote } of aliases.all(id)) {
           remember.run("rss-cache-" + createHash("sha256").update(String(remote)).digest("hex"))
@@ -855,6 +856,16 @@ export class RssDatabase {
         .finally(() => {
           if (ticket) this.clipRequests.delete(ticket)
         })
+    }
+    if (req.type === "clipPhotos") {
+      if (
+        typeof req.id !== "string" ||
+        !req.id.startsWith("rss-") ||
+        !["status", "retry", "cancel"].includes(req.action)
+      )
+        return Promise.resolve({ error: "invalid" })
+      const progress = this.photos.status(req.id, req.action)
+      return Promise.resolve(progress ? { progress } : { error: "invalid" })
     }
     if (req.type === "saveClip") return this.saveClip(req.article, req.clipTitle)
     if (req.type === "renameClip") {
@@ -1038,6 +1049,7 @@ export class RssDatabase {
         for (const id of req.ids) update.run(Number(req.value), id)
       })
       if (req.type === "star" && req.value) this.photos.schedule()
+      if (req.type === "star" && !req.value) for (const id of req.ids) this.photos.forget(id)
       return Promise.resolve({})
     }
     if (req.type === "archive" || req.type === "archivePreview") return this.archiveSettings(req)

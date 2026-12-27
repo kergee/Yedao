@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { complete, profile } from "./byok-api"
@@ -36,7 +37,8 @@ describe("BYOK token accounting", () => {
     expect(tokenCounts({ output_tokens: 2 })).toBeUndefined()
   })
   it("keeps local calendar windows and groups model and feature separately", () => {
-    const db = new UsageLedger(":memory:")
+    const connection = new DatabaseSync(":memory:")
+    const db = new UsageLedger(connection)
     const now = new Date(2027, 0, 2, 0, 1)
     db.record("m", "chat", tokenCounts(usage), new Date(2026, 11, 31, 23, 58))
     db.record("m", "chat", tokenCounts(usage), new Date(2027, 0, 1, 23, 59))
@@ -59,7 +61,7 @@ describe("BYOK token accounting", () => {
     })
     expect(db.read("month", now).rows[0]?.total).toBe(65)
     expect(db.read("all", now).rows[0]?.total).toBe(95)
-    db.close()
+    connection.close()
   })
   it("records regular replies and missing usage but no rejected request", async () => {
     const mock = vi

@@ -1,0 +1,95 @@
+/* 页岛 · VoiceDrop 双列书架
+   仅匹配本地剪藏中含「写书」和多行 VoiceDrop 书籍的目录。 */
+:host-context([data-print-entry^="rss-clip-"]) #follow-entry-render > div > div:has(> div:first-child > :is(div,p) > a[href="https://voicedrop.cn/"]:first-child + a[href^="https://voicedrop.cn/books/"]):has(> div:nth-child(3) > :is(div,p) > a[href^="https://voicedrop.cn/books/"]) {
+  --vd-text: #332b23;
+  --vd-meta: #786a58;
+  --vd-paper: #faf7f0;
+  --vd-blank: #f3ecde;
+  --vd-stroke: #d1bfa3;
+  --vd-accent: #cb452e;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem 5.5%;
+  max-width: 25rem;
+  margin-inline: auto;
+  padding: min(5%, 1.45rem);
+  background: var(--vd-paper);
+  border-radius: .85rem;
+  box-sizing: border-box;
+  text-align: left;
+  & > div, & > div > :is(div,p) { display: contents; }
+  & > div > :is(div,p) > a {
+    min-width: 0;
+    display: block;
+    background: none;
+    text-decoration: none;
+    font: 400 .82rem/1.55 system-ui, sans-serif;
+    letter-spacing: .02em;
+    color: var(--vd-meta);
+    overflow-wrap: anywhere;
+    &::after, & > i { display: none; }
+    & > b:last-of-type {
+      display: block;
+      color: var(--vd-text);
+      margin: .78rem 0 .16rem;
+      font: 600 1rem/1.45 "Songti SC","SimSun",serif;
+      text-wrap: pretty;
+    }
+    &:hover > b:last-of-type, &:focus-visible > b:last-of-type { color: var(--vd-accent); }
+    & > [data-photo-src], & > b:first-of-type:not(:last-of-type), & > .missing, &[href="https://voicedrop.cn/"]::before {
+      display: grid;
+      position: relative;
+      place-items: center;
+      box-sizing: border-box;
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      margin: 0;
+      background: var(--vd-blank);
+      border-radius: 2px 5px 5px 2px;
+      box-shadow: 0 6px 12px -4px #442c1760, 0 1px 3px #291b0f30;
+      overflow: hidden;
+    }
+    & > [data-photo-src] > img {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      max-height: none !important;
+      object-fit: contain;
+      margin: 0 !important;
+      border-radius: 0;
+    }
+    & > [data-photo-src]::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg,#25180f38,transparent 4%,#fff3 5%,transparent 7%,transparent 98.5%,#422a111a);
+      pointer-events: none;
+    }
+    & > b:first-of-type:not(:last-of-type), & > .missing {
+      color: var(--vd-text);
+      text-align: center;
+      padding: .9rem;
+      font: 600 1rem/1.6 "SimSun",serif;
+    }
+    &[href="https://voicedrop.cn/"] {
+      font-size: 0;
+      &::before {
+        content: "＋";
+        font: 600 1.4rem/1 system-ui,sans-serif;
+        color: white;
+        background: radial-gradient(circle at center,#e53e2b 0 1.1rem,transparent 1.15rem),var(--vd-blank);
+        box-shadow: none;
+        border: 1px dashed var(--vd-stroke);
+        border-radius: 5px;
+      }
+    }
+  }
+}
+:host-context([data-print-entry^="rss-clip-"]) #follow-entry-render:is(.prose-invert,:host-context(.dark) *) > div > div:has(> div:first-child a[href="https://voicedrop.cn/"] + a[href^="https://voicedrop.cn/books/"]) {
+  --vd-text: #f3e9db;
+  --vd-meta: #c1b39e;
+  --vd-paper: #252320;
+  --vd-blank: #302e29;
+  --vd-stroke: #75654f;
+  --vd-accent: #ff926e;
+}

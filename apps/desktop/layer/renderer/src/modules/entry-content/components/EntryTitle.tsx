@@ -17,6 +17,7 @@ import { useFeedSafeUrl } from "~/hooks/common/useFeedSafeUrl"
 import { useTitleCaseIfEnglish } from "~/hooks/common/useTitleCaseIfEnglish"
 import { useEntryTranslation } from "~/lib/article-ai"
 import { useDeviceFlags } from "~/lib/device-rule-settings"
+import { ClipPhotoProgress } from "~/modules/discover/ClipPhotoProgress"
 import { useDeviceMenu } from "~/modules/discover/DeviceMenu"
 import type { FeedIconEntry } from "~/modules/feed/feed-icon"
 import { FeedIcon } from "~/modules/feed/feed-icon"
@@ -166,6 +167,7 @@ export const EntryTitle = ({
           {clip && <ClipTitleButton clip={clip} />}
         </div>
 
+        {clip && <ClipPhotoProgress id={clip.id} key={clip.id} reader />}
         {/* Meta Information with improved layout */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
           <div className="flex flex-wrap items-center gap-4 text-text-secondary [&>div:hover]:multi-[text-text] [&>div]:transition-colors">

@@ -298,4 +298,5 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
     db?.close()
     db = undefined
   })
+  return () => open().usage
 }

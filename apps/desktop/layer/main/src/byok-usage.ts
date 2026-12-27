@@ -1,3 +1,6 @@
+import { createHash, randomUUID } from "node:crypto"
+import { existsSync, mkdirSync, renameSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
 import type { UsageFeature, UsagePeriod, UsageRow } from "@follow/shared/byok-usage"
@@ -23,32 +26,100 @@ export type CompletionUsage = ReturnType<typeof tokenCounts>
 
 const dayKey = (now: Date) => now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate()
 
-// Device counters are independent of account state, subscription refreshes and BYOK secrets.
-export class UsageLedger {
-  private db?: DatabaseSync
-  private missed = false
-  constructor(private readonly filename: string) {}
+export function validUsageRow(values: unknown[]) {
+  return (
+    values.length === 9 &&
+    values.every((value, i) =>
+      i === 1 || i === 2 ? typeof value === "string" : amount(value) !== undefined,
+    )
+  )
+}
 
-  private open() {
-    if (this.db) return this.db
-    const db = new DatabaseSync(this.filename)
+// Use the same connection as the local library. Secrets remain in safeStorage.
+export class UsageLedger {
+  private missed = false
+  private queued: Array<() => void> = []
+
+  constructor(
+    private readonly db: DatabaseSync,
+    path?: string,
+  ) {
+    db.exec(`CREATE TABLE IF NOT EXISTS usage_daily(
+      day INTEGER NOT NULL, feature TEXT NOT NULL, model TEXT NOT NULL,
+      calls INTEGER NOT NULL, missing INTEGER NOT NULL, unsplit INTEGER NOT NULL,
+      input INTEGER NOT NULL, output INTEGER NOT NULL, total INTEGER NOT NULL,
+      PRIMARY KEY(day,feature,model)) WITHOUT ROWID`)
+    if (!path || basename(path) !== "subscriptions.sqlite") return
+    const legacy = join(dirname(path), "byok-usage.sqlite")
+    if (!existsSync(legacy)) return
     try {
-      db.exec(`CREATE TABLE IF NOT EXISTS usage_daily(
-        day INTEGER NOT NULL, feature TEXT NOT NULL, model TEXT NOT NULL,
-        calls INTEGER NOT NULL, missing INTEGER NOT NULL, unsplit INTEGER NOT NULL,
-        input INTEGER NOT NULL, output INTEGER NOT NULL, total INTEGER NOT NULL,
-        PRIMARY KEY(day,feature,model)) WITHOUT ROWID`)
-      this.db = db
-      return db
-    } catch (e) {
-      db.close()
-      throw e
+      this.importLegacy(legacy)
+    } catch {
+      // A corrupt or locked legacy file must not prevent opening the library.
+      this.missed = true
+      console.warn("Could not migrate legacy BYOK usage. The original file was retained.")
     }
+  }
+
+  private importLegacy(path: string) {
+    const old = new DatabaseSync(path, { readOnly: true })
+    const read = () => {
+      if (old.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw new Error("usage")
+      return old
+        .prepare(
+          `SELECT day,feature,model,calls,missing,unsplit,input,output,total
+          FROM usage_daily ORDER BY day,feature,model`,
+        )
+        .all()
+    }
+    const rows = (() => {
+      try {
+        return read()
+      } finally {
+        old.close()
+      }
+    })()
+    const digest = createHash("sha256").update(JSON.stringify(rows)).digest("hex")
+    const { db } = this
+    db.exec("BEGIN IMMEDIATE")
+    try {
+      // A crash between commit and archive must never double count the legacy rows.
+      db.exec("CREATE TABLE IF NOT EXISTS usage_imports(digest TEXT PRIMARY KEY)")
+      if (db.prepare("INSERT OR IGNORE INTO usage_imports VALUES(?)").run(digest).changes) {
+        const add = db.prepare(`INSERT INTO usage_daily VALUES(?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(day,feature,model) DO UPDATE SET
+          calls=calls+excluded.calls,missing=missing+excluded.missing,unsplit=unsplit+excluded.unsplit,
+          input=input+excluded.input,output=output+excluded.output,total=total+excluded.total`)
+        for (const row of rows) {
+          const values = Object.values(row)
+          if (!validUsageRow(values)) throw new Error("invalid usage")
+          add.run(...values)
+        }
+      }
+      db.exec("COMMIT")
+    } catch (error) {
+      db.exec("ROLLBACK")
+      throw error
+    }
+    // Never move a SQLite file away from a pending journal.
+    if (["-wal", "-shm", "-journal"].some((s) => existsSync(path + s))) return
+    const dir = join(dirname(path), "Backups")
+    mkdirSync(dir, { recursive: true })
+    renameSync(path, join(dir, `byok-usage-${randomUUID()}.bak`))
+  }
+
+  flush() {
+    for (const run of this.queued.splice(0)) run()
   }
 
   record(model: string, feature: UsageFeature, usage: CompletionUsage, now = new Date()) {
     try {
-      this.open()
+      // A migration can remain staged while the renderer confirms profile changes.
+      if (this.db.isTransaction) {
+        this.queued.push(() => this.record(model, feature, usage, now))
+        return
+      }
+      this.db
         .prepare(
           `INSERT INTO usage_daily VALUES(?,?,?,1,?,?,?,?,?)
         ON CONFLICT(day,feature,model) DO UPDATE SET calls=calls+1,
@@ -74,7 +145,7 @@ export class UsageLedger {
   read(period: UsagePeriod, now = new Date()) {
     const end = dayKey(now)
     const start = period === "today" ? end : period === "month" ? end - now.getDate() + 1 : 0
-    const rows = this.open()
+    const rows = this.db
       .prepare(
         `SELECT feature,model,sum(calls) AS calls,
       sum(missing) AS missing,sum(unsplit) AS unsplit,sum(input) AS input,
@@ -83,10 +154,5 @@ export class UsageLedger {
       )
       .all(start, period === "all" ? 99991231 : end) as UsageRow[]
     return { rows, missed: this.missed }
-  }
-
-  close() {
-    this.db?.close()
-    this.db = undefined
   }
 }
