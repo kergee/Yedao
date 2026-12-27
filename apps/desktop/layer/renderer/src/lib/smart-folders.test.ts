@@ -35,12 +35,15 @@ describe("smart folders", () => {
     expect(expandIds(feeds, ["rss-f1"]).has("rss-f2")).toBe(false)
   })
   const articles = feeds.map((f) => ({ feedId: f.id, title: "Recent title" })) as DeviceItem[]
-  it("skips fixed and empty sources, with the option to reclassify imported groups", async () => {
+  it("includes imported groups by default, preserving manually pinned sources only on request", async () => {
     const pinned = [{ ...feeds[0]!, manualFolder: 1 }, ...feeds.slice(1)]
-    const input = prepareOrganization(pinned, articles.slice(0, 2))
-    expect(input.samples).toEqual([[0, "B", ["Recent title"]]])
-    expect(prepareOrganization(pinned, articles.slice(0, 2), false).samples).toHaveLength(2)
-    expect(prepareOrganization(pinned, []).total).toBe(0)
+    const input = prepareOrganization(pinned, articles.slice(0, 2), true)
+    expect(input.samples).toEqual([
+      [0, "B", ["Recent title"]],
+      [1, "C", []],
+    ])
+    expect(prepareOrganization(pinned, articles.slice(0, 2)).samples).toHaveLength(3)
+    expect(prepareOrganization(pinned, []).total).toBe(2)
     const ask = vi
       .fn()
       .mockResolvedValueOnce('[[0,"Science"]]')
@@ -52,6 +55,45 @@ describe("smart folders", () => {
     expect(plan.find((a) => a.id === "rss-f3")).toMatchObject({ folder: "" })
   })
 
+  it("uses only site hints without headlines and ignores old categories and feed endpoints", async () => {
+    const imported = feeds.map((f) => ({
+      ...f,
+      manualFolder: 1,
+      category: "Old label",
+      paused: 1,
+      topic: "Old topic",
+      home: "https://secret.invalid/path?token=abc",
+    }))
+    const input = prepareOrganization(imported, articles.slice(0, 1))
+    expect(input.withoutTitles).toEqual(new Set(["rss-f2", "rss-f3"]))
+    const ask = vi
+      .fn()
+      .mockResolvedValueOnce('[[0,"Coding"],[1,"Books"],[2,"?"]]')
+      .mockResolvedValueOnce('[["Dev",[0]],["Reading",[1]]]')
+    const result = await organizeFeeds(input, "en", ask, vi.fn(), new Map(), {
+      "rss-f1": { host: "notneeded.org" },
+      "rss-f2": { host: "books.org", description: "Short fiction" },
+    })
+    expect(JSON.parse(ask.mock.calls[0]![1])).toEqual([
+      [0, "A", ["Recent title"]],
+      [1, "B", [], { host: "books.org", description: "Short fiction" }],
+      [2, "C", []],
+    ])
+    expect(JSON.stringify(ask.mock.calls)).not.toMatch(
+      /Old label|Old topic|token=|secret.invalid|notneeded.org/,
+    )
+    expect(result.plan.map((a) => a.folder)).toEqual(["Dev", "Reading", ""])
+    expect(result.review).toEqual(new Set(["rss-f3"]))
+    expect(result.plan.every((a) => !a.manual)).toBe(true)
+    expect(prepareOrganization(imported, [], true).total).toBe(0)
+  })
+  it("can preview an all-unknown set without guessing or issuing a final grouping request", async () => {
+    const ask = vi.fn().mockResolvedValue('[[0,"?"],[1,"？"],[2,"待识别"]]')
+    const result = await organizeFeeds(prepareOrganization(feeds, []), "zh-CN", ask, vi.fn())
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(result.review.size).toBe(3)
+    expect(result.plan.every((a) => !a.folder)).toBe(true)
+  })
   it("handles a large library and reuses valid batches on retry in the same session", async () => {
     const many = Array.from({ length: 145 }, (_, i) => ({
       ...feeds[0]!,
@@ -62,7 +104,8 @@ describe("smart folders", () => {
       .slice(0, 137)
       .map((f) => ({ feedId: f.id, title: "Topic" })) as DeviceItem[]
     const input = prepareOrganization(many, articles)
-    expect(input.total).toBe(4)
+    expect(input.total).toBe(8)
+    expect(input.withoutTitles.size).toBe(8)
     const saved = new Map()
     const progress = vi.fn()
     let fail = true
@@ -81,12 +124,12 @@ describe("smart folders", () => {
     await expect(organizeFeeds(input, "en", ask, progress, saved)).rejects.toThrow("HTTP 429")
     fail = false
     const { plan, review } = await organizeFeeds(input, "en", ask, progress, saved)
-    expect(progress.mock.calls.flat()).toEqual([1, 2, 3, 4, 4])
-    expect(ask).toHaveBeenCalledTimes(5)
+    expect(progress.mock.calls.flat()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 8])
+    expect(ask).toHaveBeenCalledTimes(9)
     expect(review.size).toBe(0)
     expect(new Set(plan.map((a) => a.id)).size).toBe(145)
-    expect(plan.filter((a) => a.folder === "Books")).toHaveLength(72)
-    expect(plan.filter((a) => a.manual)).toHaveLength(65)
+    expect(plan.filter((a) => a.folder === "Books")).toHaveLength(145)
+    expect(plan.filter((a) => a.manual)).toHaveLength(0)
   })
 
   it("keeps missing, uncertain and conflicting assignments for manual review", async () => {
@@ -97,14 +140,14 @@ describe("smart folders", () => {
       .mockResolvedValueOnce('[["A",["0",2]],["B",[0]]]')
     const { plan, review } = await organizeFeeds(input, "en", ask, vi.fn())
     expect(review).toEqual(new Set(["rss-f1", "rss-f2"]))
-    expect(plan.map((a) => a.folder)).toEqual(["Mixed", "Mixed", "A"])
+    expect(plan.map((a) => a.folder)).toEqual(["A", "", ""])
     const incomplete = vi
       .fn()
       .mockResolvedValueOnce('[[0,"?"],[2,"X"]]')
       .mockResolvedValueOnce('[["AI",[2,2]]]')
     const next = await organizeFeeds(input, "en", incomplete, vi.fn())
     expect(next.review).toEqual(review)
-    expect(next.plan.map((a) => a.folder)).toEqual(["Mixed", "Mixed", "AI"])
+    expect(next.plan.map((a) => a.folder)).toEqual(["AI", "", ""])
   })
 
   it.each(['[["A",[0,1,3]]]', '[["A",[1.5]]]', '[["A",[""]]]', '[["A",[]]]', "bad"])(

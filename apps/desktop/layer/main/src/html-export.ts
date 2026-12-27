@@ -144,7 +144,12 @@ export async function exportHtml(
 ): Promise<DeviceResult> {
   const l = labels()
   const bulk = req.mode === "favorites"
-  const entries = fileLayout(bulk ? db.htmlEntries() : [singleEntry(db, req.entry)], l)
+  const entries = fileLayout(
+    bulk
+      ? db.htmlEntries(undefined, t("html.clipFolder"), req.includeHidden)
+      : [singleEntry(db, req.entry)],
+    l,
+  )
   if (!entries.length) return { htmlCount: 0 }
   const canceled = { canceled: true }
   let destination: string

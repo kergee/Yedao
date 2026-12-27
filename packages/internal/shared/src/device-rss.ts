@@ -15,6 +15,10 @@ export interface LocalArticle {
   published: number
 }
 
+export const HIDDEN_FOLDER = "rss-hidden"
+export const WEB_CLIP_FOLDER = "rss-web-clips"
+export const CLIP_TITLE_LIMIT = 200
+
 export const isDeviceId = (id?: string | null) => !!id?.startsWith("rss-")
 
 export type FolderAssignment = { id: string; folder: string; topic: string; manual?: boolean }
@@ -47,9 +51,18 @@ export type DeviceItem = Omit<LocalArticle, "html" | "body" | "images" | "source
   feedId: string
   read: number
   star: number
+  fullText?: number
+  /** Null for regular articles. An empty string keeps the original title of a web clip. */
+  clipTitle?: string | null
   added: number
 }
-export type HiddenEntry = Pick<DeviceItem, "id" | "title" | "feedId" | "star">
+export const isSavedClip = (item: DeviceItem) => !!item.star && item.clipTitle != null
+
+export type HiddenEntry = Pick<
+  DeviceItem,
+  "id" | "title" | "feedId" | "star" | "clipTitle" | "read" | "published"
+> & { hiddenAt: number }
+export type HiddenTarget = Pick<HiddenEntry, "id" | "star" | "hiddenAt">
 export type SavedArticle = {
   remoteId: string
   feedUrl?: string
@@ -111,9 +124,10 @@ export type WebClip = HtmlArticle & { content: string; imageCount: number }
 
 export type DeviceRequest =
   | { type: "clipWeb"; url: string }
-  | { type: "saveClip"; article: WebClip }
+  | { type: "saveClip"; article: WebClip; clipTitle?: string }
+  | { type: "renameClip"; id: string; title: string }
   | { type: "exportHtml"; mode: "single"; entry: HtmlArticle }
-  | { type: "exportHtml"; mode: "favorites" }
+  | { type: "exportHtml"; mode: "favorites"; includeHidden?: boolean }
   | { type: "opml"; xml: string; selected?: number[] }
   | { type: "alerts"; operation: "read" | "test" | "clear" }
   | { type: "alerts"; operation: "save"; settings: AlertSettings }
@@ -136,10 +150,20 @@ export type DeviceRequest =
   | { type: "renameFeed"; id: string; title: string }
   | { type: "feedAddress"; id: string }
   | { type: "hideEntry"; id: string; hidden: boolean }
+  | { type: "searchHidden"; query: string }
+  | { type: "previewHidden"; id: string }
+  | {
+      type: "manageHidden"
+      action: "restore" | "delete"
+      targets: HiddenTarget[]
+      includeStarred?: boolean
+    }
   | { type: "moveFeed"; id: string; folder: string }
-  | { type: "organize"; assignments: FolderAssignment[] }
+  | { type: "folderHints"; ids: string[]; ticket: string }
+  | { type: "cancelFolderHints"; ticket: string }
+  | { type: "organize"; assignments: FolderAssignment[]; pruneFolders?: string[] }
   | { type: "saveRules"; rules: string }
-  | { type: "body" | "job"; id: string }
+  | { type: "body" | "job" | "loadFullText"; id: string }
   | { type: "add"; url: string; title?: string; view?: number }
   | { type: "pause"; id: string; paused: boolean }
   | { type: "archivePreview"; id: string; path: string }
@@ -150,10 +174,15 @@ export type DeviceRequest =
   | { type: "refresh"; id?: string; folder?: string }
   | { type: "remove"; id: string }
   | { type: "read" | "star"; ids: string[]; value: boolean }
+export type FolderHint = { host: string; description?: string }
 export type DeviceResult = {
+  folderHints?: Record<string, FolderHint>
   htmlCount?: number
+  matchingIds?: string[]
+  changed?: number
   clip?: WebClip
   alreadySaved?: boolean
+  clipTitle?: string
   opml?: OpmlRow[]
   imported?: number
   alerts?: AlertPanel

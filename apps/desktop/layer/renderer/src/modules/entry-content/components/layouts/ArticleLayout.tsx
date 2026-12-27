@@ -17,6 +17,8 @@ import { useInPeekModal } from "~/components/ui/modal/inspire/InPeekModal"
 import { readableContentMaxWidthClassName } from "~/constants/ui"
 import { useRenderStyle } from "~/hooks/biz/useRenderStyle"
 import { useDesktopByok } from "~/lib/desktop-byok"
+import { useRss } from "~/lib/device-rss"
+import { localArticleKind } from "~/lib/local-article-kind"
 import { useOptionalChatHasMessages } from "~/modules/ai-chat/store/hooks"
 import { EntryContentHTMLRenderer } from "~/modules/renderer/html"
 import { EntryContentMarkdownRenderer } from "~/modules/renderer/markdown"
@@ -29,6 +31,7 @@ import { EntryRenderError } from "../entry-content/EntryRenderError"
 import { ReadabilityNotice } from "../entry-content/ReadabilityNotice"
 import { EntryAttachments } from "../EntryAttachments"
 import { EntryTitle } from "../EntryTitle"
+import { LoadFullText } from "../LoadFullText"
 import { getArticleRendererContent } from "./content-selection"
 import { MediaTranscript, TranscriptToggle, useTranscription } from "./shared"
 import { ArticleAudioPlayer } from "./shared/AudioPlayer"
@@ -43,6 +46,9 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
   const entry = useEntry(entryId, (state) => ({
     feedId: state.feedId,
     inboxId: state.inboxHandle,
+    body: state.content,
+    title: state.title,
+    url: state.url,
   }))
   const {
     data: transcriptionData,
@@ -55,6 +61,12 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
   const [showTranscript, setShowTranscript] = useState(false)
 
   const { content } = useEntryContent(entryId)
+  const fullText = useRss((s) => s.items.find((item) => item.id === entryId)?.fullText)
+  const kind = useMemo(
+    () => (fullText ? "article" : localArticleKind(entryId, entry?.body, entry?.title)),
+    [entryId, entry?.body, entry?.title, fullText],
+  )
+  const sourceUrl = entry?.url && /^https?:\/\//i.test(entry.url) ? entry.url : undefined
   const savedCustomCSS = useUISettingKey("customCSS")
   const customCSSPreview = useAtomValue(customCSSPreviewAtom)
   const customCSS = customCSSPreview ?? savedCustomCSS
@@ -87,7 +99,7 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
 
       <WrappedElementProvider boundingDetection>
         <div className="mx-auto mb-32 mt-6 max-w-full cursor-auto text-[0.94rem]">
-          {shouldShowAISummary && <AISummary entryId={entryId} />}
+          {shouldShowAISummary && kind !== "link" && <AISummary entryId={entryId} />}
           <ErrorBoundary fallback={EntryRenderError}>
             <ReadabilityNotice entryId={entryId} />
             {showTranscript ? (
@@ -97,6 +109,8 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
                 entryId={entryId}
                 type="transcription"
               />
+            ) : kind === "link" && sourceUrl ? (
+              <LoadFullText key={entryId} entryId={entryId} url={sourceUrl} />
             ) : (
               <ShadowDOM injectHostStyles={!isInbox}>
                 {!!customCSS && <MemoedDangerousHTMLStyle>{customCSS}</MemoedDangerousHTMLStyle>}
@@ -110,6 +124,9 @@ export const ArticleLayout: React.FC<EntryLayoutProps> = ({
                   translation={translation}
                 />
               </ShadowDOM>
+            )}
+            {!showTranscript && kind === "excerpt" && sourceUrl && (
+              <LoadFullText key={entryId} entryId={entryId} />
             )}
           </ErrorBoundary>
         </div>

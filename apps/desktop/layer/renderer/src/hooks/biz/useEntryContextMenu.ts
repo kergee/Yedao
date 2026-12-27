@@ -1,5 +1,5 @@
 import type { FeedViewType } from "@follow/constants"
-import { isDeviceId } from "@follow/shared/device-rss"
+import { isDeviceId, isSavedClip } from "@follow/shared/device-rss"
 import { useCallback, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -51,8 +51,19 @@ export function useEntryContextMenu({
     const localFeed = isDeviceId(entryId)
       ? useRss.getState().feeds.find((f) => f.id === feedId)
       : undefined
+    const clip = isDeviceId(entryId)
+      ? useRss.getState().items.find((i) => i.id === entryId && isSavedClip(i))
+      : undefined
     return [
       ...actions.slice(0, at),
+      clip
+        ? new MenuItemText({
+            label: t("clip.rename", { ns: "app" }),
+            click: () => {
+              menu.renameClip(clip)
+            },
+          })
+        : null,
       isDeviceId(entryId)
         ? new MenuItemText({
             label: t("hidden_entries.hide", { ns: "app" }),

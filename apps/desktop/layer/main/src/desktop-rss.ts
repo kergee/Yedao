@@ -170,6 +170,8 @@ export function registerDesktopRss(window: () => BrowserWindow | null) {
         if (req.url !== undefined) store.set("hubFallback", fallbackOrigin(req.url.trim()))
         return { address: store.get("hubFallback") ?? "" }
       }
+      if (exporting && req.type === "manageHidden" && req.action === "delete")
+        return { error: "busy" }
       if (req.type === "exportHtml") {
         const parent = window()
         if (!parent || exporting) return { error: "busy" }

@@ -13,6 +13,8 @@ import { Input } from "@follow/components/ui/input/Input.js"
 import { Label } from "@follow/components/ui/label/index.jsx"
 import { RadioGroup, RadioGroupItem } from "@follow/components/ui/radio-group/motion.js"
 import { Slider } from "@follow/components/ui/slider/index.js"
+import { FeedViewType } from "@follow/constants"
+import { HIDDEN_FOLDER } from "@follow/shared/device-rss"
 import { exportDB } from "@follow/database/db"
 import { ELECTRON_BUILD } from "@follow/shared/constants"
 import { useIsLoggedIn } from "@follow/store/user/hooks"
@@ -25,10 +27,10 @@ import { toast } from "sonner"
 import { z } from "zod"
 
 import { setGeneralSetting, useGeneralSettingValue } from "~/atoms/settings/general"
-import { useDialog, useModalStack } from "~/components/ui/modal/stacked/hooks"
+import { useCurrentModal, useDialog, useModalStack } from "~/components/ui/modal/stacked/hooks"
 import { followClient } from "~/lib/api-client"
 import { ipcServices } from "~/lib/client"
-import { setEntryHidden, useRss } from "~/lib/device-rss"
+import { navigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { toastFetchError } from "~/lib/error-parser"
 import { downloadBlob } from "~/lib/export"
 import { exportHtml } from "~/lib/html-export"
@@ -47,6 +49,7 @@ export const SettingDataControl = () => {
   const { t } = useTranslation("settings")
   const { present } = useModalStack()
   const { ask } = useDialog()
+  const { dismiss } = useCurrentModal()
   const accountControls = useIsLoggedIn() || !ELECTRON_BUILD
 
   return (
@@ -67,7 +70,12 @@ export const SettingDataControl = () => {
             label: t("html.favorites", { ns: "app" }),
             description: t("html.hint", { ns: "app" }),
             buttonText: t("html.export", { ns: "app" }),
-            action: () => void exportHtml(),
+            action: () =>
+              present({
+                title: t("html.favorites", { ns: "app" }),
+                modalClassName: "w-full max-w-md",
+                content: () => <ExportFavorites />,
+              }),
           },
 
           accountControls && {
@@ -120,11 +128,10 @@ export const SettingDataControl = () => {
             label: t("hidden_entries.title", { ns: "app" }),
             description: t("hidden_entries.hint", { ns: "app" }),
             buttonText: t("hidden_entries.manage", { ns: "app" }),
-            action: () =>
-              present({
-                title: t("hidden_entries.title", { ns: "app" }),
-                content: () => <HiddenEntries />,
-              }),
+            action: () => {
+              dismiss?.()
+              navigateEntry({ view: FeedViewType.Articles, feedId: HIDDEN_FOLDER, entryId: null })
+            },
           },
           ELECTRON_BUILD ? CleanElectronCache : CleanCacheStorage,
           ELECTRON_BUILD && AppCacheLimit,
@@ -159,62 +166,35 @@ export const SettingDataControl = () => {
   )
 }
 
-function HiddenEntries() {
+function ExportFavorites() {
   const { t } = useTranslation()
-  const { hidden, feeds } = useRss()
-  const [search, setSearch] = useState("")
-  const [busy, setBusy] = useState(false)
-  const names = new Map(feeds.map((f) => [f.id, f.title]))
-  const rows = hidden?.filter((i) =>
-    [i.title, names.get(i.feedId)].join(" ").toLowerCase().includes(search.trim().toLowerCase()),
-  )
+  const { dismiss } = useCurrentModal()
+  const [include, setInclude] = useState(false)
   return (
-    <div className="w-[32rem] max-w-[80vw] space-y-3">
-      {!!hidden?.length && (
-        <Input
-          type="search"
-          aria-label={t("hidden_entries.search")}
-          placeholder={t("hidden_entries.search")}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
+    <div className="space-y-5">
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="size-4 accent-accent"
+          data-testid="export-include-hidden"
+          checked={include}
+          onChange={(e) => setInclude(e.currentTarget.checked)}
         />
-      )}
-      <div className="max-h-[54vh] divide-y divide-fill-tertiary overflow-y-auto">
-        {rows?.length ? (
-          rows.map((i) => (
-            <div key={i.id} className="flex items-center gap-3 py-3 text-sm">
-              <div className="min-w-0 flex-1">
-                <div className="line-clamp-2 break-words" title={i.title}>
-                  {i.title || t("hidden_entries.untitled")}
-                </div>
-                <div className="mt-1 truncate text-xs text-text-secondary">
-                  {names.get(i.feedId)}
-                  {!!i.star && <span className="ml-1 text-orange">★</span>}
-                </div>
-              </div>
-              <Button
-                data-testid="restore-entry"
-                variant="outline"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true)
-                  try {
-                    if (await setEntryHidden(i.id, false))
-                      toast.success(t("hidden_entries.restored"))
-                  } finally {
-                    setBusy(false)
-                  }
-                }}
-              >
-                {t("hidden_entries.restore")}
-              </Button>
-            </div>
-          ))
-        ) : (
-          <p className="py-6 text-center text-sm text-text-secondary">
-            {t(hidden?.length ? "hidden_entries.no_match" : "hidden_entries.empty")}
-          </p>
-        )}
+        {t("html.includeHidden")}
+      </label>
+      <div className="flex justify-end gap-2">
+        <Button variant="outline" onClick={() => dismiss?.()}>
+          {t("hidden_entries.cancel")}
+        </Button>
+        <Button
+          data-testid="export-favorites-confirm"
+          onClick={() => {
+            dismiss?.()
+            void exportHtml(undefined, include)
+          }}
+        >
+          {t("html.export")}
+        </Button>
       </div>
     </div>
   )

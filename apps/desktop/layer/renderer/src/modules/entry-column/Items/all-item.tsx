@@ -22,7 +22,6 @@ import { AudioPlayer, useAudioPlayerAtomSelector } from "~/atoms/player"
 import { useActionLanguage, useGeneralSettingKey } from "~/atoms/settings/general"
 import { useSpotlightSettingKey } from "~/atoms/settings/spotlight"
 import { RelativeTime } from "~/components/ui/datetime"
-import { FEED_COLLECTION_LIST } from "~/constants"
 import { useEntryIsRead } from "~/hooks/biz/useAsRead"
 import { useRouteParamsSelector } from "~/hooks/biz/useRouteParams"
 import { useTitleCaseIfEnglish } from "~/hooks/common/useTitleCaseIfEnglish"
@@ -89,7 +88,7 @@ export function AllItem({ entryId, translation, currentFeedTitle }: UniversalIte
 
   const isRead = useEntryIsRead(entryId)
 
-  const inInCollection = useRouteParamsSelector((s) => s.feedId === FEED_COLLECTION_LIST)
+  const inInCollection = useRouteParamsSelector((s) => s.isCollection)
 
   const feed = useFeedById(entry?.feedId, (feed) => {
     return {

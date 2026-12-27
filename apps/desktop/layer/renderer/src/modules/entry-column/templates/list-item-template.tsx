@@ -15,7 +15,6 @@ import { useActionLanguage, useGeneralSettingKey } from "~/atoms/settings/genera
 import { useUISettingKey } from "~/atoms/settings/ui"
 import { RelativeTime } from "~/components/ui/datetime"
 import { Media } from "~/components/ui/media/Media"
-import { FEED_COLLECTION_LIST } from "~/constants"
 import { useEntryIsRead } from "~/hooks/biz/useAsRead"
 import { useRouteParamsSelector } from "~/hooks/biz/useRouteParams"
 import { useTitleCaseIfEnglish } from "~/hooks/common/useTitleCaseIfEnglish"
@@ -79,7 +78,7 @@ export function ListItem({
 
   const isRead = useEntryIsRead(entryId)
 
-  const inInCollection = useRouteParamsSelector((s) => s.feedId === FEED_COLLECTION_LIST)
+  const inInCollection = useRouteParamsSelector((s) => s.isCollection)
 
   const feed = useFeedById(entry?.feedId, (feed) => {
     return {

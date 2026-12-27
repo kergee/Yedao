@@ -16,6 +16,7 @@ import { create } from "zustand"
 
 import { useCloudAI, useDesktopByok, useDeviceOptions } from "./desktop-byok"
 import { generate } from "./device-generation"
+import { localArticleKind } from "./local-article-kind"
 import { queryClient } from "./query-client"
 
 function textOf(html: string) {
@@ -27,7 +28,9 @@ function textOf(html: string) {
 }
 
 type Translation = NonNullable<ReturnType<typeof useCloudTranslation>>
-const translations = create<Record<string, Translation>>(() => ({}))
+const translations = create<Record<string, Translation & { sourceBody?: string | null }>>(
+  () => ({}),
+)
 const identity = (id: string, lang: string) => {
   const { active, url, model } = useDesktopByok.getState()
   return JSON.stringify([id, lang, active, url, model])
@@ -37,7 +40,9 @@ export function useEntryTranslation(input: Parameters<typeof useCloudTranslation
   const original = useCloudTranslation({ ...input, enabled: cloud && input.enabled })
   const device = useDesktopByok()
   const cached = translations((s) => s[identity(input.entryId, input.language)])
+  const body = useEntry(input.entryId, (s) => s.content)
   if (cloud) return original
+  if (cached?.sourceBody && body && cached.sourceBody !== body) return
   return device.enabled && input.enabled ? cached : undefined
 }
 
@@ -113,7 +118,11 @@ export function usePrefetchSummary(input: Parameters<typeof useCloudSummary>[0])
   const title = useEntry(entryId, (s) => s.title)
   const local = useQuery({
     ...deviceSummaryQuery(entryId, actionLanguage, target, title, article),
-    enabled: device.enabled && !!article && !!input.enabled,
+    enabled:
+      device.enabled &&
+      !!article &&
+      !!input.enabled &&
+      localArticleKind(entryId, article, title) !== "link",
   })
   return cloud ? original : local
 }
@@ -235,13 +244,15 @@ export function useDeviceTranslation(
   const mode = useDeviceOptions((s) => s.mode)
   const response = useQuery({
     ...deviceTranslationQuery(key, entryId, language, target, title, body),
-    enabled: device.enabled && enabled && !!body,
+    enabled:
+      device.enabled && enabled && !!body && localArticleKind(entryId, body, title) !== "link",
   })
   useEffect(() => {
     if (!response.data || !device.enabled || !enabled) return
     const { translated, translatedTitle } = response.data
     translations.setState({
       [key]: {
+        sourceBody: target === "content" && isDeviceId(entryId) ? body : undefined,
         title: translatedTitle,
         description: null,
         content: null,
@@ -249,7 +260,7 @@ export function useDeviceTranslation(
         [target]: mode === "bilingual" ? translated.bilingual : translated.single,
       },
     })
-  }, [device.enabled, enabled, key, mode, response.data, target])
+  }, [body, device.enabled, enabled, entryId, key, mode, response.data, target])
   useEffect(() => {
     if (response.error && enabled && device.enabled)
       toast.error(response.error.message, { id: `byok-translation-${entryId}` })
@@ -263,6 +274,7 @@ export async function prepareDeviceAI(
   language: string,
   valid: () => boolean,
 ) {
+  if (localArticleKind(item.id, body, item.title) === "link") return
   if (item.summary && valid())
     await queryClient.fetchQuery(deviceSummaryQuery(item.id, language, "content", item.title, body))
   if (item.translation && valid())

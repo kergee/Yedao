@@ -1,5 +1,5 @@
 import { Button } from "@follow/components/ui/button/index.js"
-import type { FolderAssignment } from "@follow/shared/device-rss"
+import type { FolderAssignment, FolderHint } from "@follow/shared/device-rss"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -8,6 +8,7 @@ import { navigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { useRouteParamsSelector } from "~/hooks/biz/useRouteParams"
 import { useDesktopByok } from "~/lib/desktop-byok"
 import { generate } from "~/lib/device-generation"
+import { deviceRequest } from "~/lib/device-rule-settings"
 import { useRss, useRssCommands } from "~/lib/device-rss"
 import type { TopicCache } from "~/lib/smart-folders"
 import {
@@ -41,7 +42,9 @@ function OrganizeDialog() {
   const { feeds, items } = snapshot
   const [plan, setPlan] = useState<FolderAssignment[]>()
   const [review, setReview] = useState(new Set<string>())
-  const [keepManual, setKeepManual] = useState(true)
+  const [keepManual, setKeepManual] = useState(false)
+  const [generated, setGenerated] = useState(false)
+  const siteInfo = useRef<Record<string, FolderHint> | undefined>(undefined)
   const [step, setStep] = useState(0)
   const [error, setError] = useState("")
   const abortRef = useRef<AbortController | null>(null)
@@ -57,7 +60,12 @@ function OrganizeDialog() {
   const names = new Map(feeds.map((f) => [f.id, f.title]))
   const [choices, setChoices] = useState<string[]>([])
   function preview(rows: FolderAssignment[], uncertain = new Set<string>()) {
-    setChoices(Array.from(new Set([...rows.map((a) => a.folder).filter(Boolean), ""])))
+    const available = [
+      ...rows.map((a) => a.folder),
+      ...feeds.map((f) => f.category ?? ""),
+      ...(snapshot.folders ?? []),
+    ]
+    setChoices(Array.from(new Set([...available.filter(Boolean), ""])))
     setError("")
     setReview(uncertain)
     setPlan(rows)
@@ -76,6 +84,23 @@ function OrganizeDialog() {
     if (initial !== saved.current.scope) saved.current = { scope: initial, topics: new Map() }
     let attempt = 0
     try {
+      if (input.withoutTitles.size && !siteInfo.current) {
+        setStep(-1)
+        const ticket = crypto.randomUUID()
+        const cancel = () => void deviceRequest({ type: "cancelFolderHints", ticket })
+        controller.signal.addEventListener("abort", cancel, { once: true })
+        try {
+          const response = await deviceRequest({
+            type: "folderHints",
+            ticket,
+            ids: [...input.withoutTitles],
+          })
+          if (controller.signal.aborted) return
+          siteInfo.current = response.folderHints ?? {}
+        } finally {
+          controller.signal.removeEventListener("abort", cancel)
+        }
+      }
       const result = await organizeFeeds(
         input,
         i18n.language,
@@ -90,8 +115,12 @@ function OrganizeDialog() {
           setStep(n)
         },
         saved.current.topics,
+        siteInfo.current,
       )
-      if (!controller.signal.aborted) preview(result.plan, result.review)
+      if (!controller.signal.aborted) {
+        setGenerated(true)
+        preview(result.plan, result.review)
+      }
     } catch (e) {
       if (controller.signal.aborted) return
       const code = e instanceof Error ? e.cause : undefined
@@ -112,6 +141,7 @@ function OrganizeDialog() {
     if (
       await run({
         type: "organize",
+        pruneFolders: generated ? snapshot.folders : undefined,
         assignments: folders.flatMap((name) => plan.filter((a) => a.folder === name)),
       })
     ) {
@@ -123,6 +153,7 @@ function OrganizeDialog() {
     <div className="w-[32rem] max-w-[80vw] space-y-4 text-sm">
       {plan ? (
         <div data-testid="smart-preview" className="max-h-[58vh] space-y-4 overflow-y-auto">
+          {generated && <p className="text-xs text-text-secondary">{t("smart.prune")}</p>}
           {review.size > 0 && (
             <p className="text-sm text-accent" data-testid="smart-review">
               {t("smart.reviewHint", { size: review.size })}
@@ -141,8 +172,13 @@ function OrganizeDialog() {
                     className="flex items-center justify-between gap-3 border-b border-fill-tertiary py-2"
                   >
                     <div className="min-w-0">
-                      <div className="truncate">
+                      <div className="break-words">
                         {names.get(a.id)}
+                        {generated && input.withoutTitles.has(a.id) && (
+                          <span className="ml-2 text-xs text-text-secondary">
+                            {t("smart.metadata")}
+                          </span>
+                        )}
                         {review.has(a.id) && (
                           <span className="ml-2 text-xs text-accent">{t("smart.review")}</span>
                         )}
@@ -196,6 +232,11 @@ function OrganizeDialog() {
                     included: input.included.length,
                   })}
           </p>
+          {enabled && model && input.withoutTitles.size > 0 && (
+            <p className="mt-2 text-xs text-text-secondary" data-testid="smart-metadata">
+              {t("smart.siteHint", { size: input.withoutTitles.size })}
+            </p>
+          )}
           {enabled && model && feeds.some((f) => f.manualFolder && f.category) && (
             <label className="flex items-center gap-2">
               <input
@@ -207,6 +248,7 @@ function OrganizeDialog() {
                   setKeepManual(e.target.checked)
                   setError("")
                   saved.current.topics.clear()
+                  siteInfo.current = undefined
                 }}
               />
               {t("smart.keep")}
@@ -251,11 +293,13 @@ function OrganizeDialog() {
             disabled={!!step || !enabled || !model || !total}
             onClick={start}
           >
-            {step
-              ? t("smart.progress", { step, total })
-              : error
-                ? t("smart.retry")
-                : t("smart.start")}
+            {step === -1
+              ? t("smart.readingSites")
+              : step
+                ? t("smart.progress", { step, total })
+                : error
+                  ? t("smart.retry")
+                  : t("smart.start")}
           </Button>
         )}
       </div>

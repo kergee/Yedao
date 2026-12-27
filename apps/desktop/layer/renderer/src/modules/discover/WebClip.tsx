@@ -2,6 +2,7 @@ import { Button } from "@follow/components/ui/button/index.js"
 import { Input } from "@follow/components/ui/input/index.js"
 import { IN_ELECTRON } from "@follow/shared/constants"
 import type { DeviceResult, WebClip } from "@follow/shared/device-rss"
+import { CLIP_TITLE_LIMIT } from "@follow/shared/device-rss"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -123,7 +124,7 @@ function ClipDialog({ initial }: { initial: string }) {
         <ClipResult
           key={clip.id + attempt}
           clip={clip}
-          initialSaved={!!result.alreadySaved}
+          initial={result}
           saving={saving}
           setSaving={setSaving}
         />
@@ -138,25 +139,41 @@ function ClipDialog({ initial }: { initial: string }) {
 
 function ClipResult({
   clip,
-  initialSaved,
+  initial,
   saving,
   setSaving,
 }: {
   clip: WebClip
-  initialSaved: boolean
+  initial: DeviceResult
   saving?: "star" | "html"
   setSaving: (s?: "star" | "html") => void
 }) {
   const { t } = useTranslation()
   const [saved, setSaved] = useState<DeviceResult>()
   const missing = saved?.stats?.failed || 0
-  const done = initialSaved || !!saved?.id
+  const [title, setTitle] = useState(initial.clipTitle ?? "")
+  const [savedTitle, setSavedTitle] = useState(initial.clipTitle ?? "")
+  const [savedId, setSavedId] = useState(initial.alreadySaved ? initial.id : undefined)
+  const done = !!savedId
+  const changed = title.trim() !== savedTitle
+  const [renamed, setRenamed] = useState(false)
   const save = async () => {
     setSaving("star")
     try {
-      const res = await deviceRequest({ type: "saveClip", article: clip })
+      const clipTitle = title.trim()
+      const renameOnly = savedId && !missing
+      const res = await deviceRequest(
+        renameOnly
+          ? { type: "renameClip", id: savedId, title: clipTitle }
+          : { type: "saveClip", article: clip, clipTitle: changed ? clipTitle : undefined },
+      )
       setSaved(res)
-      if (res.id) await reload()
+      if (res.id) {
+        setSavedId(res.id)
+        setSavedTitle(clipTitle)
+        setRenamed(!!renameOnly)
+        await reload()
+      }
     } finally {
       setSaving()
     }
@@ -164,7 +181,7 @@ function ClipResult({
   return (
     <>
       <div
-        className="max-h-[48vh] overflow-y-auto rounded-xl border border-fill-secondary p-4"
+        className="max-h-[40vh] overflow-y-auto rounded-xl border border-fill-secondary p-4"
         data-testid="clip-preview"
       >
         <h2 className="select-text break-words text-xl font-semibold">{clip.title}</h2>
@@ -187,20 +204,38 @@ function ClipResult({
           {clip.content}
         </HTML>
       </div>
+      <label className="flex items-center gap-3 text-sm">
+        <span className="shrink-0">{t("clip.label")}</span>
+        <Input
+          data-testid="clip-title"
+          className="min-w-0 flex-1"
+          maxLength={CLIP_TITLE_LIMIT}
+          placeholder={clip.title}
+          value={title}
+          disabled={!!saving}
+          onChange={(event) => setTitle(event.currentTarget.value)}
+        />
+      </label>
       <p role="status" className="text-sm text-text-secondary" data-testid="clip-status">
         {saving === "star"
-          ? t("clip.saving")
+          ? done && !missing
+            ? t("clip.rename")
+            : t("clip.saving")
           : saved?.error
             ? t("clip.failed")
-            : missing
-              ? t("clip.missing", { count: missing })
-              : saved?.reason === "hidden"
-                ? t("clip.hidden")
-                : saved?.id && !saved.alreadySaved
-                  ? t("clip.saved")
-                  : done
-                    ? t("clip.already")
-                    : t("clip.hint")}
+            : renamed && !changed
+              ? t("clip.renamed")
+              : done && changed
+                ? t("clip.reset")
+                : missing
+                  ? t("clip.missing", { count: missing })
+                  : saved?.reason === "hidden"
+                    ? t("clip.hidden")
+                    : saved?.id && !saved.alreadySaved
+                      ? t("clip.saved")
+                      : done
+                        ? t("clip.already")
+                        : t("clip.hint")}
       </p>
       <div className="flex flex-wrap justify-end gap-2">
         <Button
@@ -221,7 +256,7 @@ function ClipResult({
         </Button>
         <Button
           data-testid="clip-star"
-          disabled={!!saving || (done && !missing)}
+          disabled={!!saving || (done && !missing && !changed)}
           isLoading={saving === "star"}
           onClick={() => void save()}
         >
@@ -230,7 +265,13 @@ function ClipResult({
               done ? "i-mgc-star-cute-fi mr-1.5 size-4" : "i-mgc-star-cute-re mr-1.5 size-4"
             }
           />
-          {missing ? t("clip.retry") : done ? t("clip.done") : t("clip.star")}
+          {missing
+            ? t("clip.retry")
+            : done && changed
+              ? t("device_menu.save")
+              : done
+                ? t("clip.done")
+                : t("clip.star")}
         </Button>
       </div>
     </>

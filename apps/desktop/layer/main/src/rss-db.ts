@@ -14,7 +14,7 @@ import type {
   SavedArticle,
   WebClip,
 } from "@follow/shared/device-rss"
-import { publicHubRoute } from "@follow/shared/device-rss"
+import { CLIP_TITLE_LIMIT, publicHubRoute } from "@follow/shared/device-rss"
 import { parseHTML } from "linkedom"
 
 import type { RestoreHooks } from "./library-transfer"
@@ -24,6 +24,7 @@ import { OfflinePhotos } from "./offline-photos"
 import { archiveURL, canonicalLink, fetchArchive, fetchPost } from "./rss-archive"
 import { articleLink, articleMarkup, escapeHTML, webURL } from "./rss-content"
 import { downloadText, FeedBackoff, parseFeed } from "./rss-parser"
+import { collectFolderHints } from "./folder-hints"
 import { discoverLocal } from "./rss-discovery"
 import { parseOpml } from "./rss-opml"
 import { compileRules } from "./rss-rules"
@@ -134,19 +135,23 @@ export class RssDatabase {
     this.rulesReadable = true
     this.photos.schedule()
   }
-  // Include hidden and archived favorites even when they are absent from the timeline.
-  htmlEntries(id?: string) {
+  // Bulk export omits manually hidden favorites unless explicitly requested.
+  htmlEntries(id?: string, clipFolder = "", includeHidden = false) {
     return this.db
       .prepare(
-        `SELECT i.id,i.title,i.url,i.published,i.author,coalesce(s.title,arch.title,'') AS source,
-        coalesce(sf.folder,'') AS folder FROM items i
+        `SELECT i.id,CASE WHEN i.star>0 THEN coalesce(nullif(i.clipTitle,''),i.title) ELSE i.title END AS title,
+        i.url,i.published,i.author,coalesce(s.title,arch.title,'') AS source,
+        CASE WHEN i.star>0 AND i.clipTitle IS NOT NULL THEN ? ELSE coalesce(sf.folder,'') END AS folder FROM items i
         LEFT JOIN sources s ON i.feedId=s.id
         LEFT JOIN archived_names arch ON i.feedId=arch.id
         LEFT JOIN smart_folders sf ON i.feedId=sf.source
-        WHERE ${id === undefined ? "i.star>0" : "i.id=?"}
+        WHERE ${id === undefined ? "i.star>0 AND (? OR i.hiddenAt IS NULL)" : "i.id=?"}
         ORDER BY sf.position IS NULL,sf.position,i.published DESC,i.id`,
       )
-      .all(...(id === undefined ? [] : [id])) as import("@follow/shared/device-rss").HtmlArticle[]
+      .all(
+        clipFolder,
+        id === undefined ? Number(includeHidden === true) : id,
+      ) as import("@follow/shared/device-rss").HtmlArticle[]
   }
 
   htmlBody(id: string) {
@@ -206,6 +211,7 @@ export class RssDatabase {
   private queue: Promise<unknown> = Promise.resolve()
   private abort = new AbortController()
   private controllers = new Map<string, AbortController>()
+  private hintRequests = new Map<string, AbortController>()
   private active = new Map<string, Promise<DeviceResult>>()
   constructor(
     path: string,
@@ -243,6 +249,7 @@ export class RssDatabase {
  CREATE TABLE IF NOT EXISTS archived_names(id TEXT PRIMARY KEY,title TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS feed_samples(id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE, size INTEGER NOT NULL);
  CREATE TRIGGER IF NOT EXISTS clear_sample AFTER DELETE ON sources BEGIN DELETE FROM feed_samples WHERE id=OLD.id; END;
+ CREATE TABLE IF NOT EXISTS removed_items(id TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS cooldown(home TEXT PRIMARY KEY,until INTEGER);
  CREATE TABLE IF NOT EXISTS device_rules(id INTEGER PRIMARY KEY,data BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS device_matches(item TEXT,rule TEXT,blocked INTEGER,summary INTEGER,translation INTEGER,PRIMARY KEY(item,rule));
@@ -271,8 +278,27 @@ export class RssDatabase {
     ) {
       this.db.exec("ALTER TABLE items ADD COLUMN author TEXT")
     }
+    if (
+      !this.db
+        .prepare("PRAGMA table_info(items)")
+        .all()
+        .some((c) => c.name === "clipTitle")
+    ) {
+      this.atomic(() => {
+        this.db.exec("ALTER TABLE items ADD COLUMN clipTitle TEXT")
+        this.db.exec("UPDATE items SET clipTitle='' WHERE id GLOB 'rss-clip-*'")
+      })
+    }
+    if (
+      !this.db
+        .prepare("PRAGMA table_info(items)")
+        .all()
+        .some((c) => c.name === "fullText")
+    ) {
+      this.db.exec("ALTER TABLE items ADD COLUMN fullText INTEGER NOT NULL DEFAULT 0")
+    }
     this.db.exec(
-      "CREATE INDEX IF NOT EXISTS recent_visible ON items(published DESC,id) WHERE hiddenAt IS NULL;",
+      "CREATE INDEX IF NOT EXISTS by_hidden ON items(hiddenAt DESC,id) WHERE hiddenAt IS NOT NULL; CREATE INDEX IF NOT EXISTS recent_visible ON items(published DESC,id) WHERE hiddenAt IS NULL;",
     )
     try {
       this.rules = compileRules(this.readRules())
@@ -328,14 +354,14 @@ export class RssDatabase {
       .all() as DeviceFeed[]
     const items = this.db
       .prepare(
-        `SELECT id,feedId,title,url,description,published,added,read,star,author,summary,translation
+        `SELECT id,feedId,title,url,description,published,added,read,star,author,clipTitle,fullText,summary,translation
          FROM items LEFT JOIN (SELECT item,max(blocked) AS blocked,max(summary) AS summary,max(translation) AS translation FROM device_matches GROUP BY item) ON item=id
          WHERE hiddenAt IS NULL AND coalesce(blocked,0)=0 AND (star>0 OR feedId IN (SELECT id FROM sources)) ORDER BY published DESC,id`,
       )
       .all() as DeviceItem[]
     const hidden = this.db
       .prepare(
-        "SELECT id,feedId,title,star FROM items WHERE hiddenAt IS NOT NULL ORDER BY hiddenAt DESC,id",
+        "SELECT id,feedId,title,star,clipTitle,read,published,hiddenAt FROM items WHERE hiddenAt IS NOT NULL ORDER BY hiddenAt DESC,id",
       )
       .all() as HiddenEntry[]
     const folders = this.db
@@ -393,8 +419,8 @@ export class RssDatabase {
     const prefix = u.origin + u.pathname.replace(/\/$/, "")
     const rows = this.db
       .prepare(
-        `SELECT id,url,star,hiddenAt,EXISTS(SELECT 1 FROM device_matches WHERE item=items.id AND blocked=1) AS blocked
-       FROM items WHERE substr(url,1,length(?))=? OR id=? ORDER BY star DESC,hiddenAt IS NOT NULL,added DESC`,
+        `SELECT id,url,star,clipTitle,hiddenAt,EXISTS(SELECT 1 FROM device_matches WHERE item=items.id AND blocked=1) AS blocked
+       FROM items WHERE substr(url,1,length(?))=? OR id=? ORDER BY star DESC,clipTitle IS NULL,hiddenAt IS NOT NULL,added DESC`,
       )
       .iterate(prefix, prefix, "rss-" + clipId(value))
     for (const row of rows) {
@@ -407,9 +433,11 @@ export class RssDatabase {
     return undefined
   }
 
-  private async saveClip(a: WebClip): Promise<DeviceResult> {
+  private async saveClip(a: WebClip, clipTitle?: string): Promise<DeviceResult> {
     if (
       !a ||
+      (clipTitle !== undefined &&
+        (typeof clipTitle !== "string" || clipTitle.length > CLIP_TITLE_LIMIT)) ||
       typeof a.content !== "string" ||
       typeof a.title !== "string" ||
       typeof a.source !== "string" ||
@@ -461,6 +489,10 @@ export class RssDatabase {
           )
           .run(content, text.slice(0, 420), author, id)
       } else this.db.prepare("UPDATE items SET star=1 WHERE id=?").run(id)
+      // The same URL may already be a subscribed article. Keep one row and its original title.
+      this.db
+        .prepare("UPDATE items SET clipTitle=coalesce(?,clipTitle,'') WHERE id=?")
+        .run(clipTitle?.trim() ?? null, id)
     })
     this.notify()
     const body = existing && !enrich ? oldBody : content
@@ -473,7 +505,7 @@ export class RssDatabase {
     return {
       id,
       added: !existing,
-      alreadySaved: !!existing?.star,
+      alreadySaved: !!existing?.star && existing.clipTitle != null,
       stats,
       reason: existing?.hiddenAt || existing?.blocked ? "hidden" : undefined,
     }
@@ -532,6 +564,8 @@ export class RssDatabase {
       ? String(existing)
       : `rss-cache-${createHash("sha256").update(a.remoteId).digest("hex")}`
     if (!existing) {
+      if (!a.favorite && this.db.prepare("SELECT 1 FROM removed_items WHERE id=?").get(id))
+        return {}
       if (!a.content.trim()) return { error: "invalid" }
       const { document } = parseHTML("<html><body></body></html>")
       document.body.innerHTML = a.content
@@ -644,7 +678,145 @@ export class RssDatabase {
     return { imported }
   }
 
+  private async searchHidden(query: string): Promise<DeviceResult> {
+    if (typeof query !== "string" || !query.trim() || query.length > 200)
+      return { error: "invalid" }
+    const needle = query.trim().toLowerCase()
+    const matchingIds: string[] = []
+    // Read local text in bounded batches. No HTML or private article text crosses IPC for search.
+    const page = this.db.prepare(
+      "SELECT rowid,id,coalesce(nullif(body,''),description,'') AS text FROM items WHERE rowid>? AND hiddenAt IS NOT NULL ORDER BY rowid LIMIT 32",
+    )
+    let cursor = 0
+    while (!this.abort.signal.aborted) {
+      const rows = page.all(cursor)
+      for (const row of rows) {
+        cursor = Number(row.rowid)
+        const text = String(row.text)
+          .replace(/<[^<>]*>/gu, " ")
+          .replace(
+            /&(?:nbsp|amp|lt|gt|quot|#39);/gu,
+            (entity) =>
+              ({
+                "&nbsp;": " ",
+                "&amp;": "&",
+                "&lt;": "<",
+                "&gt;": ">",
+                "&quot;": '"',
+                "&#39;": "'",
+              })[entity] ?? entity,
+          )
+          .replace(/\s+/gu, " ")
+          .toLowerCase()
+        if (text.includes(needle)) matchingIds.push(String(row.id))
+      }
+      if (rows.length < 32) break
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    return { matchingIds }
+  }
+
+  private manageHidden(req: Extract<DeviceRequest, { type: "manageHidden" }>): DeviceResult {
+    if (
+      (req.action !== "delete" && req.action !== "restore") ||
+      !Array.isArray(req.targets) ||
+      !req.targets.length ||
+      req.targets.some(
+        (x) =>
+          !x ||
+          typeof x.id !== "string" ||
+          !Number.isSafeInteger(x.hiddenAt) ||
+          (x.star !== 0 && x.star !== 1),
+      )
+    )
+      return { error: "invalid" }
+    // Recheck visibility and the favorite flag inside the transaction, even after confirmation.
+    const restore = this.db.prepare("UPDATE items SET hiddenAt=NULL WHERE id=? AND hiddenAt=?")
+    const remove = this.db.prepare(
+      "DELETE FROM items WHERE id=? AND hiddenAt=? AND star=? AND (star=0 OR ?)",
+    )
+    const remember = this.db.prepare("INSERT OR IGNORE INTO removed_items(id) VALUES(?)")
+    const aliases = this.db.prepare("SELECT remote FROM article_aliases WHERE item=?")
+    const unlink = this.db.prepare("DELETE FROM article_aliases WHERE item=?")
+    const clear = this.db.prepare("DELETE FROM device_matches WHERE item=?")
+    let changed = 0
+    this.atomic(() => {
+      for (const { id, hiddenAt, star } of req.targets) {
+        if (req.action === "restore") {
+          changed += Number(restore.run(id, hiddenAt).changes)
+          continue
+        }
+        if (!remove.run(id, hiddenAt, star, Number(req.includeStarred === true)).changes) continue
+        // Keep only opaque IDs so the next feed refresh or history import cannot undo deletion.
+        remember.run(id)
+        for (const { remote } of aliases.all(id)) {
+          remember.run("rss-cache-" + createHash("sha256").update(String(remote)).digest("hex"))
+        }
+        unlink.run(id)
+        clear.run(id)
+        changed++
+      }
+    })
+    if (changed) this.notify()
+    return { changed }
+  }
+
+  private async loadFullText(id: string): Promise<DeviceResult> {
+    // Use only the original link saved on this article. Reuse the public clip
+    // downloader, including its redirect checks, timeouts and HTML allowlist.
+    const row = this.db.prepare("SELECT url,body,fullText FROM items WHERE id=?").get(id)
+    if (!row?.url) return { error: "invalid" }
+    if (row.fullText) return { body: String(row.body) }
+
+    const { clip, reason } = await previewClip(
+      String(row.url),
+      this.download,
+      (url) => publicHost(url, true),
+      this.abort.signal,
+    )
+    if (!clip || this.abort.signal.aborted) return { error: "failed", reason }
+    const { document } = parseHTML("<html><body></body></html>")
+    const textOf = (html: string) => {
+      document.body.innerHTML = html
+      return (document.body.textContent ?? "").replace(/\s+/g, " ").trim()
+    }
+    const previous = textOf(String(row.body ?? ""))
+    const text = textOf(clip.content)
+    if (text.length < Math.max(80, previous.length + 30))
+      return { error: "failed", reason: "empty" }
+
+    // A refresh, removal or clip may have changed the article while we were fetching it.
+    const saved = this.db
+      .prepare(
+        "UPDATE items SET body=?,description=?,fullText=1 WHERE id=? AND url=? AND body IS ? AND fullText=0 RETURNING star",
+      )
+      .get(clip.content, text.slice(0, 420), id, row.url, row.body ?? null)
+    if (!saved) return { error: "retry" }
+    if (saved.star && clip.imageCount) this.photos.schedule()
+    this.notify()
+    return { body: clip.content }
+  }
+
   handle(req: DeviceRequest): Promise<DeviceResult> {
+    if (req.type === "loadFullText") {
+      if (typeof req.id !== "string" || !req.id.startsWith("rss-"))
+        return Promise.resolve({ error: "invalid" })
+      const key = `fullText:${req.id}`
+      const pending = this.active.get(key)
+      if (pending) return pending
+      const task = this.loadFullText(req.id).finally(() => this.active.delete(key))
+      this.active.set(key, task)
+      return task
+    }
+    if (req.type === "searchHidden") return this.searchHidden(req.query)
+    if (req.type === "manageHidden") return Promise.resolve(this.manageHidden(req))
+    if (req.type === "previewHidden") {
+      const row =
+        typeof req.id === "string" &&
+        this.db.prepare("SELECT url FROM items WHERE id=? AND hiddenAt IS NOT NULL").get(req.id)
+      if (!row) return Promise.resolve({ error: "invalid" })
+      return Promise.resolve({ body: this.htmlBody(req.id), address: String(row.url ?? "") })
+    }
     if (req.type === "clipWeb") {
       return previewClip(
         req.url,
@@ -652,11 +824,31 @@ export class RssDatabase {
         (url) => publicHost(url, true),
         this.abort.signal,
       ).then((result) => {
-        if (result.clip) result.alreadySaved = !!this.findClip(result.clip.url)?.star
+        if (result.clip) {
+          const found = this.findClip(result.clip.url)
+          result.alreadySaved = !!found?.star && found.clipTitle != null
+          if (found?.clipTitle != null) {
+            result.id = String(found.id)
+            result.clipTitle = String(found.clipTitle)
+          }
+        }
         return result
       })
     }
-    if (req.type === "saveClip") return this.saveClip(req.article)
+    if (req.type === "saveClip") return this.saveClip(req.article, req.clipTitle)
+    if (req.type === "renameClip") {
+      if (
+        typeof req.id !== "string" ||
+        typeof req.title !== "string" ||
+        req.title.length > CLIP_TITLE_LIMIT ||
+        !this.db
+          .prepare("UPDATE items SET clipTitle=? WHERE id=? AND star>0 AND clipTitle IS NOT NULL")
+          .run(req.title.trim(), req.id).changes
+      )
+        return Promise.resolve({ error: "invalid" })
+      this.notify()
+      return Promise.resolve({ id: req.id })
+    }
     if (req.type === "opml") return Promise.resolve(this.importOpml(req))
     if (req.type === "saveArticle") {
       let result: DeviceResult = {}
@@ -723,6 +915,31 @@ export class RssDatabase {
       this.notify()
       return Promise.resolve({})
     }
+    if (req.type === "cancelFolderHints") {
+      this.hintRequests.get(req.ticket)?.abort()
+      return Promise.resolve({})
+    }
+    if (req.type === "folderHints") {
+      if (!Array.isArray(req.ids) || !req.ticket || this.hintRequests.has(req.ticket))
+        return Promise.resolve({ error: "invalid" })
+      const wanted = new Set(req.ids)
+      // Only look up saved origins. The encrypted endpoint never leaves the database.
+      const sites = this.db
+        .prepare("SELECT id,home FROM sources")
+        .all()
+        .filter(({ id }) => wanted.has(String(id)))
+        .map(({ id, home }) => ({ id: String(id), home: String(home) }))
+      const controller = new AbortController()
+      this.hintRequests.set(req.ticket, controller)
+      return collectFolderHints(
+        sites,
+        this.download,
+        (u) => publicHost(u, true),
+        AbortSignal.any([this.abort.signal, controller.signal]),
+      )
+        .then((folderHints) => ({ folderHints }))
+        .finally(() => this.hintRequests.delete(req.ticket))
+    }
     if (req.type === "organize") {
       const ids = new Set(
         this.db
@@ -733,6 +950,9 @@ export class RssDatabase {
       const valid = (v: string, max: number) =>
         typeof v === "string" && v.length <= max && v.trim() === v && !/\p{Cc}/u.test(v)
       if (
+        (req.pruneFolders !== undefined &&
+          (!Array.isArray(req.pruneFolders) ||
+            req.pruneFolders.some((name) => !valid(name, 48)))) ||
         !Array.isArray(req.assignments) ||
         !ids.size ||
         req.assignments.length !== ids.size ||
@@ -748,6 +968,12 @@ export class RssDatabase {
         req.assignments.forEach((a, index) =>
           put.run(a.id, a.folder, a.topic, index, Number(!!a.folder && a.manual === true)),
         )
+        // Only prune names from the confirmed preview. Manual adjustments keep empty folders.
+        if (req.pruneFolders?.length) {
+          const used = new Set(req.assignments.map((a) => a.folder))
+          const remove = this.db.prepare("DELETE FROM named_folders WHERE name=?")
+          for (const name of req.pruneFolders) if (!used.has(name)) remove.run(name)
+        }
       })
       this.notify()
       return Promise.resolve({})
@@ -980,9 +1206,10 @@ export class RssDatabase {
         : undefined
     const save = this.db
       .prepare(`INSERT INTO items(id,feedId,title,url,description,body,published,added) VALUES(?,?,?,?,?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET title=excluded.title,url=excluded.url,description=excluded.description,body=excluded.body WHERE items.star=0`)
+ ON CONFLICT(id) DO UPDATE SET title=excluded.title,url=excluded.url,description=excluded.description,body=excluded.body WHERE items.star=0 AND items.fullText=0`)
     const { alerts, ai } = batch
     const exists = this.db.prepare("SELECT 1 FROM items WHERE id=?")
+    const removed = this.db.prepare("SELECT 1 FROM removed_items WHERE id=?")
     const storeMatch = this.db.prepare("INSERT OR IGNORE INTO device_matches VALUES(?,?,?,?,?)")
     const mark = this.db.prepare("UPDATE items SET star=?,read=? WHERE id=?")
     for (const item of articles) {
@@ -993,6 +1220,7 @@ export class RssDatabase {
       )
         continue
       const itemId = `rss-e${item.id}`
+      if (removed.get(itemId)) continue
       if (previousUrls && item.url && !exists.get(itemId)) {
         const prior = previousUrls.get(item.url)
         if (prior) {

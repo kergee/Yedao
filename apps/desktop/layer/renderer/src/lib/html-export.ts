@@ -8,7 +8,7 @@ import { toast } from "sonner"
 import { deviceRequest } from "./device-rule-settings"
 
 let active = false
-export async function exportHtml(id?: string | HtmlArticle) {
+export async function exportHtml(id?: string | HtmlArticle, includeHidden = false) {
   if (active || !window.electron) return
   active = true
   const notice = toast.loading(t("html.loading", { ns: "app" }))
@@ -20,7 +20,7 @@ export async function exportHtml(id?: string | HtmlArticle) {
     },
   )
   try {
-    let req: DeviceRequest = { type: "exportHtml", mode: "favorites" }
+    let req: DeviceRequest = { type: "exportHtml", mode: "favorites", includeHidden }
     if (typeof id === "object") {
       req = { type: "exportHtml", mode: "single", entry: id }
     } else if (id !== undefined) {

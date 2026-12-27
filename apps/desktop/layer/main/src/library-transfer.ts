@@ -26,6 +26,7 @@ const tables = [
   "device_rules",
   "device_matches",
   "offline_images",
+  "removed_items",
 ]
 const magic = Buffer.from("FOLOBYOK1")
 export type Extras = { client: string; native: string }
@@ -93,6 +94,8 @@ export function exportLibrary(
           write(payload.slice(i, i + 4 * 1024 * 1024))
       } else write(highlights)
       for (const table of tables) {
+        if (table === "removed_items" && !db.prepare("SELECT 1 FROM removed_items LIMIT 1").get())
+          continue
         const names = columns(db, table)
         const secret = field(table)
         write([table, names])
@@ -220,14 +223,21 @@ export function restoreLibrary(
       try {
         for (const table of tables.toReversed()) db.exec(`DELETE FROM ${table}`)
         db.exec("DELETE FROM cooldown")
+        let complete = false
         for (const table of tables) {
           let names = columns(db, table)
-          const schema = JSON.stringify(read())
-          // Archives from 1.0.12 and earlier predate the optional author column.
-          if (
+          const header = read()
+          // The optional final table was introduced in 1.0.16.
+          if (table === "removed_items" && header === "complete") {
+            complete = true
+            break
+          }
+          const schema = JSON.stringify(header)
+          // Accept older libraries missing the trailing author, clip title or full text flag.
+          while (
             table === "items" &&
-            names.at(-1) === "author" &&
-            schema === JSON.stringify([table, names.slice(0, -1)])
+            ["fullText", "clipTitle", "author"].includes(names.at(-1) ?? "") &&
+            schema !== JSON.stringify([table, names])
           )
             names = names.slice(0, -1)
           if (schema !== JSON.stringify([table, names])) throw new Error("schema")
@@ -261,9 +271,11 @@ export function restoreLibrary(
             })
             insert.run(...row)
           }
+          if (table === "items" && !names.includes("clipTitle"))
+            db.exec("UPDATE items SET clipTitle='' WHERE id GLOB 'rss-clip-*'")
         }
         if (
-          read() !== "complete" ||
+          (!complete && read() !== "complete") ||
           readSync(file, Buffer.alloc(1), 0, 1, null) !== 0 ||
           db.prepare("PRAGMA foreign_key_check").get()
         )

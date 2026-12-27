@@ -1,7 +1,7 @@
 import { FeedViewType } from "@follow/constants"
 import { IN_ELECTRON } from "@follow/shared/constants"
 import type { DeviceItem, DeviceRequest, DeviceSnapshot } from "@follow/shared/device-rss"
-import { isDeviceId } from "@follow/shared/device-rss"
+import { HIDDEN_FOLDER, isDeviceId, isSavedClip, WEB_CLIP_FOLDER } from "@follow/shared/device-rss"
 import { useCollectionStore } from "@follow/store/collection/store"
 import { setDeviceActions } from "@follow/store/entry/device"
 import { getEntry } from "@follow/store/entry/getter"
@@ -48,6 +48,7 @@ function hydrate({
     items: new Map(items.filter((i) => i.summary || i.translation).map((item) => [item.id, item])),
   })
   feedActions.upsertManyInSession([
+    { id: WEB_CLIP_FOLDER, url: "", title: translate("clip.folder"), siteUrl: null },
     ...[...feeds, ...archives].map((f) => ({ id: f.id, url: "", title: f.title, siteUrl: null })),
     ...Array.from(groupFeeds(feeds, folders).keys(), (name) => ({
       id: folderId(name),
@@ -61,7 +62,7 @@ function hydrate({
     items.map((i) => ({
       id: i.id,
       guid: i.id,
-      title: i.title,
+      title: (i.star && i.clipTitle) || i.title,
       author: i.author || undefined,
       url: i.url,
       feedId: i.feedId,
@@ -263,6 +264,7 @@ export function useDeviceTimeline(base: string[]) {
   const order = useGeneralSettingKey("timelineSortOrder")
   const { run, busy } = useRssCommands()
   const ids = useMemo(() => {
+    if (feedId === HIDDEN_FOLDER) return []
     if (!supported && !items.length) return base
     const other = only ? [] : base.filter((id) => !isDeviceId(id))
     if (!supported) return other
@@ -270,7 +272,7 @@ export function useDeviceTimeline(base: string[]) {
     const local = items
       .filter(
         (i) =>
-          match(i, !!isCollection, active) &&
+          (feedId === WEB_CLIP_FOLDER ? isSavedClip(i) : match(i, !!isCollection, active)) &&
           (!unread || !i.read || isCollection || i.id === entryId),
       )
       .map((i) => i.id)
@@ -285,7 +287,8 @@ export function useDeviceTimeline(base: string[]) {
     if (!entryId || !isDeviceId(entryId)) return
     let live = true
     void request({ type: "body", id: entryId }).then(({ body }) => {
-      if (body && live) entryActions.updateEntryContentInSession({ entryId, content: body })
+      if (live && body !== undefined)
+        entryActions.updateEntryContentInSession({ entryId, content: body || "<p></p>" })
     })
     return () => {
       live = false
@@ -296,7 +299,7 @@ export function useDeviceTimeline(base: string[]) {
     only: only || (!loggedIn && supported && IN_ELECTRON),
     busy,
     refresh: async () => {
-      if (supported && !isCollection) {
+      if (supported && !isCollection && feedId !== HIDDEN_FOLDER) {
         if (feedId?.startsWith("rss-group-")) {
           const folder = folderName(feeds, feedId)
           if (folder !== undefined) await run({ type: "refresh", folder })

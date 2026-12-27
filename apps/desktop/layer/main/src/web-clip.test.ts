@@ -88,6 +88,78 @@ describe("web clips", () => {
     expect(db.htmlEntries()).toHaveLength(1)
     expect(load).toHaveBeenCalledTimes(2)
   })
+  it("stores a local alias independently from the original, restores it and guards non-clips", async () => {
+    const db = create()
+    const raw = (db as unknown as { db: DatabaseSync }).db
+    raw
+      .prepare(
+        "INSERT INTO items(id,feedId,title,url,body,read,star) VALUES('rss-star','rss-original','Original',?,'<p>Saved</p>',0,1)",
+      )
+      .run(url + "?utm_medium=mail")
+    const id = "rss-star"
+    const rename = (title: string) => db.handle({ type: "renameClip", id, title })
+    expect((await rename("No")).error).toBe("invalid")
+    const article = parseClip(html, url)
+    expect((await db.handle({ type: "saveClip", article, clipTitle: "x".repeat(201) })).error).toBe(
+      "invalid",
+    )
+    expect(db.snapshot().items[0]?.clipTitle).toBeNull()
+    expect(
+      await db.handle({ type: "saveClip", article, clipTitle: "  Local title  " }),
+    ).toMatchObject({ id, added: false, alreadySaved: false })
+    expect(await db.handle({ type: "saveClip", article })).toMatchObject({ id, alreadySaved: true })
+    expect(db.snapshot().items).toMatchObject([
+      { id, title: "Original", clipTitle: "Local title", read: 0, star: 1, feedId: "rss-original" },
+    ])
+    expect(db.htmlEntries(undefined, "Clips")).toMatchObject([
+      { id, title: "Local title", folder: "Clips" },
+    ])
+    expect((await rename("x".repeat(201))).error).toBe("invalid")
+    expect(await rename("Edited")).toEqual({ id })
+    expect(db.htmlEntries(id)[0]?.title).toBe("Edited")
+    expect(await rename("  ")).toEqual({ id })
+    expect(db.htmlEntries(id)[0]?.title).toBe("Original")
+    expect(db.htmlBody(id)).toBe("<p>Saved</p>")
+    await db.handle({ type: "star", ids: [id], value: false })
+    expect((await rename("No")).error).toBe("invalid")
+    expect(db.htmlEntries()).toHaveLength(0)
+  })
+  it("recognizes legacy stand-alone clips in existing libraries and 1.0.14 backups", () => {
+    const folder = mkdtempSync(join(tmpdir(), "yedao-legacy-"))
+    const path = join(folder, "old.sqlite")
+    try {
+      const legacy = new RssDatabase(path, protector, () => {})
+      const raw = (legacy as unknown as { db: DatabaseSync }).db
+      const backup = join(folder, "backup")
+      try {
+        raw.exec(
+          "ALTER TABLE items DROP COLUMN fullText; ALTER TABLE items DROP COLUMN clipTitle; INSERT INTO items(id,title,star) VALUES('rss-clip-test','Old clip',1),('rss-regular','Ordinary',1)",
+        )
+        exportLibrary(raw, protector, backup, "test-data-14", [])
+      } finally {
+        legacy.close()
+      }
+      const copy = create()
+      copy.migrate(
+        { type: "migration", password: "test-data-14", restore: true, highlights: [] },
+        backup,
+        join(folder, "initial"),
+      )
+      const upgrade = new RssDatabase(path, protector, () => {})
+      try {
+        for (const db of [copy, upgrade]) {
+          expect(db.snapshot().items.map((i) => [i.title, i.clipTitle])).toEqual([
+            ["Old clip", ""],
+            ["Ordinary", null],
+          ])
+        }
+      } finally {
+        upgrade.close()
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
   it("enriches a shorter unstarred item without changing its feed or read flag", async () => {
     const db = create()
     const raw = (db as unknown as { db: DatabaseSync }).db
@@ -156,7 +228,7 @@ describe("web clips", () => {
       const source = create()
       const db = (source as unknown as { db: DatabaseSync }).db
       db.exec(
-        "ALTER TABLE items DROP COLUMN author; INSERT INTO items(id,title,star) VALUES('rss-test','Older article',1)",
+        "ALTER TABLE items DROP COLUMN fullText; ALTER TABLE items DROP COLUMN clipTitle; ALTER TABLE items DROP COLUMN author; INSERT INTO items(id,title,star) VALUES('rss-test','Older article',1)",
       )
       const req = {
         type: "migration" as const,
@@ -169,13 +241,25 @@ describe("web clips", () => {
       const dest = create()
       dest.migrate(req, old, join(folder, "initial"))
       expect(dest.htmlEntries()[0]?.title).toBe("Older article")
-      await dest.handle({ type: "saveClip", article: parseClip(html, url) })
+      await dest.handle({
+        type: "saveClip",
+        article: parseClip(html, url),
+        clipTitle: "Saved title",
+      })
+      const destDb = (dest as unknown as { db: DatabaseSync }).db
+      destDb.exec("INSERT INTO removed_items(id) VALUES('rss-deleted')")
       const next = join(folder, "next")
       dest.migrate({ ...req, restore: false }, next, "")
       const copy = create()
       copy.migrate(req, next, join(folder, "backup"))
       expect(copy.htmlEntries().map((x) => x.author)).toContain("Ada")
+      const restoredDb = (copy as unknown as { db: DatabaseSync }).db
+      expect(restoredDb.prepare("SELECT id FROM removed_items").get()?.id).toBe("rss-deleted")
       expect(copy.htmlEntries()).toHaveLength(2)
+      expect(copy.snapshot().items.find((i) => i.clipTitle)).toMatchObject({
+        title: "Local archive",
+        clipTitle: "Saved title",
+      })
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }

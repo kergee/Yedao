@@ -4,6 +4,7 @@ import {
   useReadonlyRouteSelector,
 } from "@follow/components/atoms/route.js"
 import { FeedViewType } from "@follow/constants"
+import { WEB_CLIP_FOLDER } from "@follow/shared/device-rss"
 import { getListById } from "@follow/store/list/getters"
 import { useMemo } from "react"
 import type { Params } from "react-router"
@@ -109,7 +110,7 @@ const parseRouteParams = (params: Params<any>, _searchParams: URLSearchParams): 
     entryId: params.entryId || undefined,
     feedId: params.feedId || undefined,
     // alias
-    isCollection: params.feedId === FEED_COLLECTION_LIST,
+    isCollection: params.feedId === FEED_COLLECTION_LIST || params.feedId === WEB_CLIP_FOLDER,
     isAllFeeds: params.feedId === ROUTE_FEED_PENDING,
     isPendingEntry: params.entryId === ROUTE_ENTRY_PENDING,
     folderName: params.feedId?.startsWith(ROUTE_FEED_IN_FOLDER)

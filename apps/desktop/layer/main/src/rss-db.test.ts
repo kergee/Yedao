@@ -33,6 +33,60 @@ afterEach(() => {
   for (const db of dbs.splice(0)) db.close()
   vi.restoreAllMocks()
 })
+describe("manual full text", () => {
+  const page = {
+    ...result(
+      `<html><head><title>Test story</title></head><body><article><p>${"A longer original article. ".repeat(30)}</p><script>unsafe()</script></article></body></html>`,
+    ),
+    base: "https://example.org/0",
+    mime: "text/html",
+  }
+  it("loads only on demand, deduplicates requests and retains the body after a feed refresh", async () => {
+    const { db, download } = create()
+    const source = await db.handle({ type: "add", url })
+    const item = db.snapshot().items[0]!
+    const request = { type: "loadFullText" as const, id: item.id }
+    download.mockClear().mockResolvedValueOnce(page)
+    const [first, second] = await Promise.all([db.handle(request), db.handle(request)])
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(download.mock.calls[0]?.[0]).toBe(item.url)
+    expect(first.body).toContain("A longer original article")
+    expect(first.body).not.toContain("unsafe()")
+    expect(second.body).toBe(first.body)
+    expect(await db.handle(request)).toEqual(first)
+    expect(download).toHaveBeenCalledTimes(1)
+    await db.handle({ type: "refresh", id: source.id })
+    expect(db.htmlBody(item.id)).toBe(first.body)
+    expect(db.snapshot().items.find((i) => i.id === item.id)).toMatchObject({
+      fullText: 1,
+      read: item.read,
+      star: 0,
+      feedId: item.feedId,
+    })
+  })
+  it("keeps the original on failure and permits retry on the same starred item", async () => {
+    const { db, download } = create()
+    await db.handle({ type: "add", url })
+    const item = db.snapshot().items[0]!
+    await db.handle({ type: "star", ids: [item.id], value: true })
+    const request = { type: "loadFullText" as const, id: item.id }
+    const before = db.htmlBody(item.id)
+    download
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({
+        ...page,
+        text: "<html><body><article>Click here to sign in.</article></body></html>",
+      })
+      .mockResolvedValueOnce(page)
+    expect((await db.handle(request)).error).toBe("failed")
+    expect((await db.handle(request)).error).toBe("failed")
+    expect(db.htmlBody(item.id)).toBe(before)
+    expect((await db.handle(request)).body).toContain("A longer original article")
+    expect(db.htmlEntries().map((row) => row.id)).toEqual([item.id])
+    expect(db.snapshot().items.find((i) => i.id === item.id)?.clipTitle).toBeNull()
+  })
+})
+
 describe("local discovery", () => {
   it("previews without subscribing and detects duplicates after add", async () => {
     const { db, download } = create()
@@ -150,6 +204,62 @@ describe("local library", () => {
     expect(db.snapshot().feeds).toHaveLength(0)
   })
 })
+describe("hidden folder", () => {
+  it("previews without marking read, searches local text and restores exactly the filtered selection", async () => {
+    const { db } = create()
+    await db.handle({ type: "add", url })
+    const [a, b] = db.snapshot().items
+    await db.handle({ type: "star", ids: [a!.id], value: true })
+    await db.handle({ type: "read", ids: [b!.id], value: true })
+    const before = db.snapshot().items
+    for (const item of [a!, b!]) await db.handle({ type: "hideEntry", id: item.id, hidden: true })
+    const targets = db.snapshot().hidden!
+    expect(targets).toHaveLength(2)
+    expect((await db.handle({ type: "previewHidden", id: a!.id })).body).toContain("sample")
+    expect(
+      (await db.handle({ type: "searchHidden", query: "SECTION" })).matchingIds?.sort(),
+    ).toEqual([a!.id, b!.id].sort())
+    expect((await db.handle({ type: "searchHidden", query: "href" })).matchingIds).toEqual([])
+    expect(db.htmlEntries()).toEqual([])
+    expect(db.htmlEntries(undefined, "", true).map((i) => i.id)).toEqual([a!.id])
+    expect((await db.handle({ type: "manageHidden", action: "restore", targets })).changed).toBe(2)
+    expect(db.snapshot().items).toEqual(before)
+    expect((await db.handle({ type: "previewHidden", id: a!.id })).error).toBe("invalid")
+    expect(
+      (await db.handle({ type: "manageHidden", action: "delete", targets, includeStarred: true }))
+        .changed,
+    ).toBe(0)
+    expect(db.snapshot().items).toEqual(before)
+  })
+  it("rejects stale selections, protects favorites, and keeps removed IDs out after refresh", async () => {
+    const { db, download } = create()
+    const source = await db.handle({ type: "add", url })
+    const [a, b] = db.snapshot().items
+    await db.handle({ type: "star", ids: [a!.id], value: true })
+    for (const item of [a!, b!]) await db.handle({ type: "hideEntry", id: item.id, hidden: true })
+    const targets = db.snapshot().hidden!
+    const remove = { type: "manageHidden" as const, action: "delete" as const, targets }
+    expect(
+      (
+        await db.handle({
+          ...remove,
+          targets: targets.map((x) => ({ ...x, hiddenAt: x.hiddenAt - 1 })),
+        })
+      ).changed,
+    ).toBe(0)
+    expect((await db.handle({ ...remove, targets: [] })).error).toBe("invalid")
+    expect((await db.handle(remove)).changed).toBe(1)
+    expect(db.snapshot().hidden).toMatchObject([{ id: a!.id, star: 1 }])
+    expect((await db.handle({ type: "body", id: b!.id })).body).toBe("")
+    expect((await db.handle({ ...remove, includeStarred: true })).changed).toBe(1)
+    await db.handle({ type: "refresh", id: source.id })
+    expect(download).toHaveBeenCalledTimes(2)
+    expect(db.snapshot().items).toHaveLength(23)
+    expect(db.snapshot().hidden).toEqual([])
+    expect(db.htmlEntries(undefined, "", true)).toEqual([])
+  })
+})
+
 describe("feed maintenance", () => {
   it("hides only the requested article and restores its state and content after a refresh", async () => {
     const { db } = create()

@@ -3,7 +3,7 @@ import { IN_ELECTRON } from "@follow/shared/constants"
 import type { DeviceFeed } from "@follow/shared/device-rss"
 import { useIsLoggedIn } from "@follow/store/user/hooks"
 import { cn } from "@follow/utils/utils"
-import { useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
@@ -16,6 +16,7 @@ import { folderId, groupFeeds } from "~/lib/smart-folders"
 import { useFeedListSort } from "~/modules/subscription-column/atom"
 
 import { useDeviceMenu } from "./DeviceMenu"
+import { LocalFeedSearch } from "./LocalFeedSearch"
 import { OrganizeButton } from "./OrganizeButton"
 
 export function Destination() {
@@ -67,6 +68,27 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
   const groups = groupFeeds(feeds, folders)
   const feedId = useRouteParamsSelector((s) => s.feedId)
   const { run, busy } = useRssCommands()
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  const selectedFeed = useRef<HTMLButtonElement>(null)
+  const [locating, setLocating] = useState<string>()
+  function locateFeed(feed: DeviceFeed) {
+    if (!filtered.has(feed)) useAgeFilter.setState({ filter: "all" })
+    setSearchOpen(false)
+    setLocating(feed.id)
+    navigateEntry({ feedId: feed.id, view })
+  }
+
+  // Wait until navigation has revealed even a previously hidden, fully read feed.
+  useLayoutEffect(() => {
+    const button = selectedFeed.current
+    if (!locating || locating !== feedId || !button) return
+    revealFolder(button.closest("details"))
+    button.focus({ preventScroll: true })
+    button.scrollIntoView({ block: "center" })
+    setLocating(undefined)
+  }, [locating, feedId])
+
   const [dragging, setDragging] = useState<string>()
   const [target, setTarget] = useState<string>()
   const dragged = dragging ? feeds.find((f) => f.id === dragging) : undefined
@@ -117,6 +139,7 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
         <button
           type="button"
           data-testid="device-feed"
+          ref={feedId === f.id ? selectedFeed : undefined}
           draggable={!busy}
           onDragStart={(event) => {
             event.stopPropagation()
@@ -170,10 +193,41 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
         onContextMenu={menu.newMenu}
         className="mt-1 flex h-6 items-center px-2.5 text-xs font-semibold text-text-secondary"
       >
-        {t("smart.heading")} · {filter !== "all" && `${filtered.size}/`}
-        {feeds.length}
-        <OrganizeButton />
+        <span className="truncate">
+          {t("smart.heading")} · {filter !== "all" && `${filtered.size}/`}
+          {feeds.length}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            ref={searchButton}
+            data-testid="local-feed-search-toggle"
+            title={t("smart.search")}
+            aria-label={t("smart.search")}
+            aria-expanded={searchOpen}
+            className={cn(
+              "flex size-6 items-center justify-center rounded-md hover:bg-fill-tertiary hover:text-accent",
+              searchOpen && "text-accent",
+            )}
+            onClick={() => setSearchOpen(!searchOpen)}
+          >
+            <i
+              className={cn("size-4", searchOpen ? "i-mgc-close-cute-re" : "i-mgc-search-cute-re")}
+            />
+          </button>
+          <OrganizeButton />
+        </div>
       </div>
+      {searchOpen && (
+        <LocalFeedSearch
+          feeds={feeds}
+          onSelect={locateFeed}
+          onClose={() => {
+            setSearchOpen(false)
+            searchButton.current?.focus()
+          }}
+        />
+      )}
       {filter !== "all" && (
         <button
           type="button"

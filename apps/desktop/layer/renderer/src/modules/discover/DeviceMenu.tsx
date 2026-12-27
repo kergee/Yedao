@@ -1,5 +1,6 @@
 import { Button } from "@follow/components/ui/button/index.js"
-import type { DeviceFeed } from "@follow/shared/device-rss"
+import type { DeviceFeed, DeviceItem } from "@follow/shared/device-rss"
+import { CLIP_TITLE_LIMIT } from "@follow/shared/device-rss"
 import { useIsLoggedIn } from "@follow/store/user/hooks"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -27,21 +28,24 @@ function NameForm({
   initial,
   save,
   folder = false,
+  originalTitle,
 }: {
   initial: string
   save: (name: string) => Promise<boolean>
   folder?: boolean
+  originalTitle?: string
 }) {
+  const clip = originalTitle !== undefined
   const { dismiss } = useCurrentModal()
   const { t } = useTranslation()
   const [name, setName] = useState(initial)
   const [busy, setBusy] = useState(false)
   return (
     <form
-      className="flex gap-3"
+      className={clip ? "space-y-3" : "flex gap-3"}
       onSubmit={async (e) => {
         e.preventDefault()
-        if (!name.trim() || busy) return
+        if ((!clip && !name.trim()) || busy) return
         if (folder && name.trim() === t("smart.pending"))
           return toast.error(t("device_rss.invalid"))
         setBusy(true)
@@ -52,15 +56,27 @@ function NameForm({
         }
       }}
     >
+      {clip && (
+        <p className="max-h-24 select-text overflow-y-auto break-words text-sm text-text-secondary">
+          {t("clip.original", { title: originalTitle })}
+        </p>
+      )}
       <input
         autoFocus
-        aria-label={t("device_menu.name")}
-        className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3"
+        data-testid={clip ? "rename-clip-title" : undefined}
+        aria-label={clip ? t("clip.label") : t("device_menu.name")}
+        placeholder={originalTitle}
+        className={`min-w-0 flex-1 rounded-lg border border-border bg-background px-3 ${clip ? "h-9 w-full" : ""}`}
         value={name}
-        maxLength={folder ? 48 : 200}
+        maxLength={clip ? CLIP_TITLE_LIMIT : folder ? 48 : 200}
         onChange={(e) => setName(e.target.value)}
       />
-      <Button type="submit" disabled={busy || !name.trim() || initial === name.trim()}>
+      {clip && <p className="text-xs text-text-secondary">{t("clip.reset")}</p>}
+      <Button
+        data-testid={clip ? "save-clip-title" : undefined}
+        type="submit"
+        disabled={busy || (!clip && !name.trim()) || initial === name.trim()}
+      >
         {t("device_menu.save")}
       </Button>
     </form>
@@ -238,6 +254,18 @@ export function useDeviceMenu() {
   }
   return {
     actions,
+    renameClip: (clip: DeviceItem) =>
+      present({
+        title: t("clip.rename"),
+        modalClassName: "w-full max-w-md",
+        content: () => (
+          <NameForm
+            initial={clip.clipTitle ?? ""}
+            originalTitle={clip.title ?? ""}
+            save={async (title) => !!(await run({ type: "renameClip", id: clip.id, title }))}
+          />
+        ),
+      }),
     folderMenu,
     feedMenu: (e: React.MouseEvent, f: DeviceFeed) => {
       e.preventDefault()

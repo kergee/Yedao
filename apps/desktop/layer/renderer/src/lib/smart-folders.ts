@@ -1,4 +1,9 @@
-import type { DeviceFeed, DeviceItem, FolderAssignment } from "@follow/shared/device-rss"
+import type {
+  DeviceFeed,
+  DeviceItem,
+  FolderAssignment,
+  FolderHint,
+} from "@follow/shared/device-rss"
 
 export function groupFeeds(feeds: DeviceFeed[], folders: string[] = []) {
   const groups = new Map<string, DeviceFeed[]>()
@@ -34,7 +39,9 @@ export function expandIds(feeds: DeviceFeed[], ids?: string[]) {
 
 const clean = (s: string) =>
   s
+    .slice(0, 1024)
     .replace(/(?:https?|rsshub):\/\/\S+|[\w.+-]+@[\w.-]+/gi, "")
+    .replace(/\S*(?:password|api[_-]?key|token|secret|auth|signature)\s*=\s*\S+/gi, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 90)
@@ -76,23 +83,25 @@ export function currentFolder(f: DeviceFeed): FolderAssignment {
   }
 }
 
-// Keep the snapshot local. Only number sources that actually need a model request.
-export function prepareOrganization(feeds: DeviceFeed[], items: DeviceItem[], keepManual = true) {
+// Number only rows included in the model request. Manual/OPML folders are opt-in.
+export function prepareOrganization(feeds: DeviceFeed[], items: DeviceItem[], keepManual = false) {
   const included: DeviceFeed[] = []
   const preserved: FolderAssignment[] = []
   const samples: [number, string, string[]][] = []
+  const withoutTitles = new Set<string>()
   for (const [i, title, headlines] of sampleFeeds(feeds, items)) {
     const feed = feeds[i]!
     const current = currentFolder(feed)
-    if (!headlines.length || (keepManual && current.manual)) {
+    if (keepManual && current.manual) {
       preserved.push(current)
       continue
     }
+    if (!headlines.length) withoutTitles.add(feed.id)
     samples.push([included.length, title, headlines])
     included.push(feed)
   }
   const total = samples.length ? Math.ceil(samples.length / batchSize) + 1 : 0
-  return { included, preserved, samples, total }
+  return { included, preserved, samples, total, withoutTitles }
 }
 
 export class OrganizationError extends Error {
@@ -119,7 +128,7 @@ function rows(text: string, grouping: boolean): unknown[] {
 }
 
 // Accept common JSON variations, but never guess an index or shift a whole batch.
-// An omission or conflicting answer leaves just that feed for review.
+// Keep ambiguous rows out of the mapping. The preview lists them as pending.
 function readMapping(text: string, expected: Set<number>, grouping: boolean) {
   const values = new Map<number, string>()
   const conflicts = new Set<number>()
@@ -159,13 +168,24 @@ export async function organizeFeeds(
   ask: (prompt: string, input: string) => Promise<string>,
   progress: (step: number) => void,
   cache: TopicCache = new Map(),
-) {
+  hints: Record<string, FolderHint> = {},
+): Promise<{ plan: FolderAssignment[]; review: Set<string> }> {
   const { samples, included, preserved, total } = input
   const profiles: [number, string][] = []
-  const prompt = `Profile each RSS source [index, source name, sampled headlines]. Identify recurring subjects in a phrase under 80 characters in ${language}. Weigh multiple posts over the name or one recent headline. Use "?" for insufficient evidence. Return ONLY a JSON array of [index, "phrase"] pairs. Copy the supplied numeric indices exactly once each, without renumbering or skipping any.`
+  const unknown = new Set<string>()
+  const uncertain = /^(?:[?？]|待识别|待識別|未分类|未分類|unclassified|unknown|non classé)$/iu
+  const prompt = `Profile each RSS source [index, source name, sampled headlines, optional public site information]. Identify recurring subjects in a phrase under 80 characters in ${language}. Prioritize recurring subjects across headlines over a name or one recent post. Only when there are no headlines, use the name, public host and site description if present. Ignore parked domains, generic hosting pages, error or login pages and unrelated descriptions. Use "?" when evidence is insufficient or conflicting. Do not guess. Return ONLY a JSON array of [index, "phrase"] pairs. Copy the supplied numeric indices exactly once each, without renumbering or skipping any.`
   for (let offset = 0; offset < samples.length; offset += batchSize) {
     const batch = samples.slice(offset, offset + batchSize)
-    const data = JSON.stringify(batch)
+    const data = JSON.stringify(
+      batch.map((row) => {
+        const feed = included[row[0]]!
+        const hint = hints[feed.id]
+        return !row[2].length && hint
+          ? [...row, { host: hint.host, description: hint.description }]
+          : row
+      }),
+    )
     const key = language + "\n" + data
     let topics = cache.get(key)
     if (!topics) {
@@ -175,28 +195,38 @@ export async function organizeFeeds(
     }
     for (const [i] of batch) {
       const topic = topics.get(i)
-      if (topic && topic !== "?" && topic !== "？") profiles.push([i, topic])
+      if (topic && uncertain.test(topic)) unknown.add(included[i]!.id)
+      else if (topic) profiles.push([i, topic])
     }
   }
   if (!profiles.length) {
     cache.clear()
+    // Only an explicit unknown for every source is a valid all-pending preview.
+    if (included.length && unknown.size === included.length) {
+      return {
+        plan: [...preserved, ...included.map((f) => ({ id: f.id, folder: "", topic: "" }))],
+        review: unknown,
+      }
+    }
     throw new OrganizationError("empty")
   }
 
   progress(total)
   const answer = await ask(
-    `Group the RSS profiles [index, topic] into a small set of distinct topical folders in ${language}. Aim for 5 to 10 folders for 60 feeds, fewer for small collections. Avoid grouping by platform or author. Return ONLY JSON [["folder name", [indices]], ...] ordered by relevance. Names under 32 characters. Use every supplied index exactly once. Do not renumber or fill gaps.`,
+    `Group the RSS profiles [index, topic] into a small set of distinct topical folders in ${language}. Aim for 5 to 10 folders for 60 feeds, fewer for small collections. Avoid grouping by platform or author. Use "?" for uncertain assignments. Return ONLY JSON [["folder name", [indices]], ...] ordered by relevance. Names under 32 characters. Use every supplied index exactly once. Do not renumber or fill gaps.`,
     JSON.stringify(profiles),
   )
   const topics = new Map(profiles)
   const folders = readMapping(answer, new Set(topics.keys()), true)
   const plan: FolderAssignment[] = []
   for (const [i, folder] of folders) {
-    if (folder === "?" || folder === "？") continue
+    if (uncertain.test(folder)) continue
     plan.push({ id: included[i]!.id, folder, topic: topics.get(i)! })
   }
-  if (!plan.length) throw new OrganizationError("format")
+  if (!plan.length && folders.size !== topics.size) throw new OrganizationError("format")
   const assigned = new Set(plan.map((a) => a.id))
-  const review = included.filter((f) => !assigned.has(f.id)).map(currentFolder)
-  return { plan: [...review, ...plan, ...preserved], review: new Set(review.map((a) => a.id)) }
+  const review = included
+    .filter((f) => !assigned.has(f.id))
+    .map((f) => ({ id: f.id, folder: "", topic: "" }))
+  return { plan: [...plan, ...preserved, ...review], review: new Set(review.map((a) => a.id)) }
 }
