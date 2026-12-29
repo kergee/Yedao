@@ -3,7 +3,6 @@ import { ActionButton } from "@follow/components/ui/button/index.js"
 import { styledButtonVariant } from "@follow/components/ui/button/variants.js"
 import { Kbd, KbdCombined } from "@follow/components/ui/kbd/Kbd.js"
 import { useCountdown } from "@follow/hooks"
-import { isDeviceId } from "@follow/shared/device-rss"
 import { EventBus } from "@follow/utils/event-bus"
 import { cn } from "@follow/utils/utils"
 import type { FC, ReactNode } from "react"
@@ -20,7 +19,7 @@ import { COMMAND_ID } from "~/modules/command/commands/id"
 import { useCommandBinding, useCommandShortcuts } from "~/modules/command/hooks/use-command-binding"
 
 import type { MarkAllFilter } from "../hooks/useMarkAll"
-import { markAllByRoute } from "../hooks/useMarkAll"
+import { canMarkLocally, markAllByRoute } from "../hooks/useMarkAll"
 
 interface MarkAllButtonProps {
   className?: string
@@ -52,7 +51,7 @@ export const MarkAllReadButton = ({
 
   useEffect(() => {
     return EventBus.subscribe(COMMAND_ID.subscription.markAllAsRead, () => {
-      if (!isDeviceId(getRouteParams().feedId) && !ensureLogin()) {
+      if (!canMarkLocally(getRouteParams()) && !ensureLogin()) {
         return
       }
       let cancel = false
@@ -109,7 +108,7 @@ export const MarkAllReadButton = ({
       className={className}
       ref={ref}
       onClick={() => {
-        if (!isDeviceId(getRouteParams().feedId) && !ensureLogin()) return
+        if (!canMarkLocally(getRouteParams()) && !ensureLogin()) return
         markAllByRoute(getRouteParams())
       }}
     >
@@ -161,7 +160,7 @@ export const FlatMarkAllReadButton: FC<
         buttonClassName,
       )}
       onClick={() => {
-        if (!isDeviceId(getRouteParams().feedId) && !ensureLogin()) return
+        if (!canMarkLocally(getRouteParams()) && !ensureLogin()) return
         markAllByRoute(getRouteParams(), filter)
           .then(() => setStatus("done"))
           .catch(() => setStatus("initial"))

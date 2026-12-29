@@ -1,7 +1,13 @@
 import { FeedViewType } from "@follow/constants"
 import { IN_ELECTRON } from "@follow/shared/constants"
 import type { DeviceItem, DeviceRequest, DeviceSnapshot } from "@follow/shared/device-rss"
-import { HIDDEN_FOLDER, isDeviceId, isSavedClip, WEB_CLIP_FOLDER } from "@follow/shared/device-rss"
+import {
+  FOLLOW_FOLDERS,
+  HIDDEN_FOLDER,
+  isDeviceId,
+  isSavedClip,
+  WEB_CLIP_FOLDER,
+} from "@follow/shared/device-rss"
 import { useCollectionStore } from "@follow/store/collection/store"
 import { setDeviceActions } from "@follow/store/entry/device"
 import { getEntry } from "@follow/store/entry/getter"
@@ -26,7 +32,14 @@ import { deviceRequest as request, useDeviceFlags } from "./device-rule-settings
 import { matchesAge, useAgeFilter } from "./feed-age"
 import { discoverAgain, useCandidates } from "./feed-discovery"
 import { useOfflinePhotos } from "./offline-photos"
-import { chooseExistingFolder, expandIds, folderId, folderName, groupFeeds } from "./smart-folders"
+import {
+  chooseExistingFolder,
+  expandIds,
+  folderId,
+  folderName,
+  groupFeeds,
+  prioritizeWithinDays,
+} from "./smart-folders"
 const key = "byok:rss-destination"
 export const useRss = create<DeviceSnapshot & { local: boolean; classifying: ReadonlySet<string> }>(
   () => ({
@@ -59,6 +72,18 @@ function hydrate({
   })
   feedActions.upsertManyInSession([
     { id: WEB_CLIP_FOLDER, url: "", title: translate("clip.folder"), siteUrl: null },
+    {
+      id: FOLLOW_FOLDERS.priority,
+      url: "",
+      title: translate("follow_level.priority"),
+      siteUrl: null,
+    },
+    {
+      id: FOLLOW_FOLDERS.occasional,
+      url: "",
+      title: translate("follow_level.occasional"),
+      siteUrl: null,
+    },
     ...[...feeds, ...archives].map((f) => ({ id: f.id, url: "", title: f.title, siteUrl: null })),
     ...Array.from(groupFeeds(feeds, folders).keys(), (name) => ({
       id: folderId(name),
@@ -329,6 +354,11 @@ export function useDeviceTimeline(base: string[]) {
   const unread = useGeneralSettingKey("unreadOnly")
   const order = useGeneralSettingKey("timelineSortOrder")
   const { run, busy } = useRssCommands()
+  const priority = useMemo(
+    () => new Set(feeds.filter((f) => f.followLevel === "priority").map((f) => f.id)),
+    [feeds],
+  )
+  const prioritize = supported && !only && priority.size > 0 && !(order === "asc" && unread)
   const ids = useMemo(() => {
     if (feedId === HIDDEN_FOLDER) return []
     if (!supported && !items.length) return base
@@ -345,10 +375,24 @@ export function useDeviceTimeline(base: string[]) {
     if (!local.length) return other
     const data = entryActions.getFlattenMapEntries()
     const sign = order === "asc" && unread ? 1 : -1
-    return [...other, ...local].sort(
+    const sorted = [...other, ...local].sort(
       (a, b) => sign * (Number(data[a]?.publishedAt) - Number(data[b]?.publishedAt)),
     )
-  }, [supported, items, feeds, feedId, entryId, base, isCollection, unread, only, order])
+    return prioritize ? prioritizeWithinDays(sorted, data, priority) : sorted
+  }, [
+    supported,
+    items,
+    feeds,
+    feedId,
+    entryId,
+    base,
+    isCollection,
+    unread,
+    only,
+    order,
+    priority,
+    prioritize,
+  ])
   useEffect(() => {
     if (!entryId || !isDeviceId(entryId)) return
     let live = true
@@ -362,6 +406,8 @@ export function useDeviceTimeline(base: string[]) {
   }, [entryId, feeds])
   return {
     ids,
+    priority,
+    prioritize,
     only: only || (!loggedIn && supported && IN_ELECTRON),
     busy,
     refresh: async () => {
@@ -378,7 +424,7 @@ export function useDeviceTimeline(base: string[]) {
 export function useDeviceUnread(view: FeedViewType) {
   return useRss((s) => {
     if (view !== FeedViewType.Articles && view !== FeedViewType.All) return 0
-    const feeds = new Set(s.feeds.map((f) => f.id))
+    const feeds = expandIds(s.feeds)
     return s.items.reduce((n, i) => n + Number(!i.read && feeds.has(i.feedId)), 0)
   })
 }

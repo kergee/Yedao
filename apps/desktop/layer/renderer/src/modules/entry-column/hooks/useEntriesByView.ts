@@ -37,13 +37,15 @@ import { mergeRanking } from "~/lib/timeline-insights"
 import { rankTimeline } from "~/lib/timeline-source"
 
 import { aiTimelineEnabledAtom } from "../atoms/ai-timeline"
+import { useSourceMode } from "../atoms/source-view"
 import { getEffectiveRouteEntrySortOrder } from "./entry-sort-order"
 import { getVisibleLocalEntryIds } from "./filter-local-entry-ids"
 import type { RemoteEntriesReturn } from "./remote-entries-fallback"
 import { getRemoteEntriesFallback } from "./remote-entries-fallback"
 import { useIsPreviewFeed } from "./useIsPreviewFeed"
+import { useSourceRows } from "./useSourceRows"
 
-const useRemoteEntries = (): RemoteEntriesReturn => {
+const useRemoteEntries = (bySource: boolean): RemoteEntriesReturn => {
   const { feedId, view, inboxId, listId, isCollection } = useRouteParams()
   const isPreview = useIsPreviewFeed()
 
@@ -62,7 +64,7 @@ const useRemoteEntries = (): RemoteEntriesReturn => {
   })
   const effectiveUnreadOnly = unreadOnly === true && !isPreview
   const effectiveSortOrder = getEffectiveRouteEntrySortOrder({
-    sortOrder: savedSortOrder,
+    sortOrder: bySource ? "desc" : savedSortOrder,
     unreadOnly: effectiveUnreadOnly,
     feedId,
     inboxId,
@@ -158,7 +160,7 @@ function getEntryIdsFromMultiplePlace(...entryIds: Array<string[] | undefined | 
   return entryIds.find((ids) => ids?.length) ?? []
 }
 
-const useLocalEntries = (): UseEntriesReturn => {
+const useLocalEntries = (bySource: boolean): UseEntriesReturn => {
   const { feedId, view, inboxId, listId, isCollection } = useRouteParams()
   const isPreview = useIsPreviewFeed()
   const unreadOnly = useGeneralSettingKey("unreadOnly")
@@ -168,7 +170,7 @@ const useLocalEntries = (): UseEntriesReturn => {
   const savedSortOrder = useGeneralSettingKey("timelineSortOrder")
   const effectiveUnreadOnly = unreadOnly && !isPreview
   const effectiveSortOrder = getEffectiveRouteEntrySortOrder({
-    sortOrder: savedSortOrder,
+    sortOrder: bySource ? "desc" : savedSortOrder,
     unreadOnly: effectiveUnreadOnly,
     feedId,
     inboxId,
@@ -308,8 +310,9 @@ const useLocalEntries = (): UseEntriesReturn => {
 export const useEntriesByView = ({ onReset }: { onReset?: () => void }) => {
   const { view, listId, feedId, isCollection, inboxId, timelineId } = useRouteParams()
 
-  const remoteQuery = useRemoteEntries()
-  const localQuery = useLocalEntries()
+  const { grouped } = useSourceMode()
+  const remoteQuery = useRemoteEntries(grouped)
+  const localQuery = useLocalEntries(grouped)
 
   useFetchEntryContentByStream(remoteQuery.entriesIds)
 
@@ -386,7 +389,13 @@ export const useEntriesByView = ({ onReset }: { onReset?: () => void }) => {
   }, [isFetchingFirstPage, query.queryKey])
 
   const groupByDate = useGeneralSettingKey("groupByDate")
+  const rows = useSourceRows(
+    entryIds,
+    grouped ? `${view}:${feedId}:${unread}` : undefined,
+    timeline.priority,
+  )
   const groupedCounts: number[] | undefined = useMemo(() => {
+    if (grouped) return
     const viewDefinition = getView(view)
     if (viewDefinition?.gridMode || view === FeedViewType.All) {
       return
@@ -416,7 +425,7 @@ export const useEntriesByView = ({ onReset }: { onReset?: () => void }) => {
     }
 
     return counts
-  }, [groupByDate, listId, entryIds, view, device.enabled, sort])
+  }, [groupByDate, grouped, listId, entryIds, view, device.enabled, sort])
 
   return {
     ...query,
@@ -433,7 +442,10 @@ export const useEntriesByView = ({ onReset }: { onReset?: () => void }) => {
       void unreadSyncService.refresh({ calibrate: true })
       return promise
     }, [localQuery, remoteQuery, timeline]),
-    entriesIds: entryIds,
+    entriesIds: rows?.entriesIds ?? entryIds,
+    byPosition: (!!rows || timeline.prioritize) && entryIds.some(isDeviceId),
+    sources: rows?.sources,
+    hasNextPage: !(grouped && timeline.only) && query.hasNextPage,
     groupedCounts,
     isFetching: ordered.isFetching || (timeline.only ? timeline.busy : remoteQuery.isFetching),
     isFetchingNextPage: remoteQuery.isFetchingNextPage,

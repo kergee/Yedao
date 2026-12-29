@@ -458,6 +458,15 @@ describe("web clips", () => {
       db.exec(
         "ALTER TABLE items DROP COLUMN fullText; ALTER TABLE items DROP COLUMN clipTitle; ALTER TABLE items DROP COLUMN author; INSERT INTO items(id,title,star) VALUES('rss-test','Older article',1)",
       )
+      db.exec(`ALTER TABLE feed_health DROP COLUMN priorityAlerts;
+        ALTER TABLE feed_health DROP COLUMN followLevel;
+        INSERT INTO feed_health(feed,paused) VALUES('rss-old',1)`)
+      db.prepare("INSERT INTO sources(id,endpoint,home,title) VALUES(?,?,?,?)").run(
+        "rss-old",
+        protector.encryptString(url),
+        url,
+        "Old source",
+      )
       const req = {
         type: "migration" as const,
         password: "test-data-13",
@@ -468,6 +477,13 @@ describe("web clips", () => {
       exportLibrary(db, protector, old, req.password, [])
       const dest = create()
       dest.migrate(req, old, join(folder, "initial"))
+      expect(dest.snapshot().feeds[0]).toMatchObject({
+        paused: 1,
+        followLevel: "normal",
+        priorityAlerts: 0,
+      })
+      await dest.handle({ type: "setFollowLevel", id: "rss-old", level: "priority" })
+      await dest.handle({ type: "priorityAlerts", id: "rss-old", enabled: true })
       expect(dest.htmlEntries()[0]?.title).toBe("Older article")
       await dest.handle({
         type: "saveClip",
@@ -480,6 +496,11 @@ describe("web clips", () => {
       dest.migrate({ ...req, restore: false }, next, "")
       const copy = create()
       copy.migrate(req, next, join(folder, "backup"))
+      expect(copy.snapshot().feeds[0]).toMatchObject({
+        paused: 1,
+        followLevel: "priority",
+        priorityAlerts: 1,
+      })
       expect(copy.htmlEntries().map((x) => x.author)).toContain("Ada")
       const restoredDb = (copy as unknown as { db: DatabaseSync }).db
       expect(restoredDb.prepare("SELECT id FROM removed_items").get()?.id).toBe("rss-deleted")

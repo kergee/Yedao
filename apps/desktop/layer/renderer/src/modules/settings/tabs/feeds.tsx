@@ -134,6 +134,9 @@ function DeviceFeeds({ showEmpty }: { showEmpty: boolean }) {
                   </span>
                 )}
                 {!!feed.paused && <span className="ml-1 text-orange">{t("feed_care.paused")}</span>}
+                {feed.followLevel && feed.followLevel !== "normal" && (
+                  <span className="ml-1 text-accent">{t(`follow_level.${feed.followLevel}`)}</span>
+                )}
               </p>
               {!!feed.failed && (
                 <p className="text-xs text-orange">

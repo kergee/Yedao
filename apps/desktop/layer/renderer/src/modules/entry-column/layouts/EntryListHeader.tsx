@@ -35,6 +35,7 @@ import { useRefreshFeedMutation } from "~/queries/feed"
 import { useFeedHeaderIcon, useFeedHeaderTitle } from "~/store/feed/hooks"
 
 import { aiTimelineEnabledAtom } from "../atoms/ai-timeline"
+import { useSourceMode } from "../atoms/source-view"
 import { MarkAllReadButton } from "../components/mark-all-button"
 import {
   getEffectiveRouteEntrySortOrder,
@@ -76,7 +77,8 @@ export const EntryListHeader: FC<{
     isPreview,
   })
   const effectiveAiTimelineEnabled = aiTimelineEnabled && (direct || effectiveSortOrder === "desc")
-  const showSortOrderButton = unreadOnly && isTimelineSource
+  const { grouped } = useSourceMode()
+  const showSortOrderButton = unreadOnly && isTimelineSource && !grouped
   const isWideMode = !!getView(view)?.wideMode
 
   const headerTitle = useFeedHeaderTitle()

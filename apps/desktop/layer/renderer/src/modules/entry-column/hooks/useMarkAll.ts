@@ -1,8 +1,25 @@
-import type { FeedViewType } from "@follow/constants"
+import { FeedViewType } from "@follow/constants"
+import { deviceActions, isDeviceId } from "@follow/store/entry/device"
 import { getCategoryFeedIds } from "@follow/store/subscription/getter"
 import { unreadSyncService } from "@follow/store/unread/store"
+import { useUserStore } from "@follow/store/user/store"
 
 import { getGeneralSettings } from "~/atoms/settings/general"
+import { currentTimeline } from "~/lib/device-timeline"
+
+export function canMarkLocally(route: {
+  feedId?: string
+  isAllFeeds?: boolean
+  view: FeedViewType
+}) {
+  return (
+    isDeviceId(route.feedId) ||
+    (!!deviceActions &&
+      route.isAllFeeds &&
+      (route.view === FeedViewType.Articles || route.view === FeedViewType.All) &&
+      currentTimeline().some(isDeviceId))
+  )
+}
 
 export type MarkAllFilter =
   | {
@@ -31,6 +48,10 @@ export const markAllByRoute = async (
 
   const { hidePrivateSubscriptionsInTimeline: excludePrivate } = getGeneralSettings()
   if (typeof feedId === "number" || isAllFeeds) {
+    if (!useUserStore.getState().whoami) {
+      if (canMarkLocally(data)) await deviceActions?.batch({ view, ...time })
+      return
+    }
     unreadSyncService.markBatchAsRead({
       view,
       time,

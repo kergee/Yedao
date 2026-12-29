@@ -5,6 +5,7 @@ import type {
   FolderAssignment,
   FolderHint,
 } from "@follow/shared/device-rss"
+import { FOLLOW_FOLDERS } from "@follow/shared/device-rss"
 
 export function groupFeeds(feeds: DeviceFeed[], folders: string[] = []) {
   const groups = new Map<string, DeviceFeed[]>()
@@ -32,10 +33,47 @@ export function folderName(feeds: DeviceFeed[], id?: string) {
 }
 
 export function expandIds(feeds: DeviceFeed[], ids?: string[]) {
-  if (!ids) return new Set(feeds.map((f) => f.id))
+  // The main timeline, its badge and its bulk read command share this scope.
+  // Opening an individual feed or its original topic explicitly still shows everything.
+  if (!ids) return new Set(feeds.filter((f) => f.followLevel !== "occasional").map((f) => f.id))
   const wanted = new Set(ids)
-  for (const feed of feeds) if (wanted.has(folderId(feed.category ?? ""))) wanted.add(feed.id)
+  for (const feed of feeds) {
+    const level = feed.followLevel ?? "normal"
+    if (
+      wanted.has(folderId(feed.category ?? "")) ||
+      (level !== "normal" && wanted.has(FOLLOW_FOLDERS[level]))
+    )
+      wanted.add(feed.id)
+  }
   return wanted
+}
+
+// Stable partition within each local calendar day. Keep date headings contiguous and
+// never let old posts jump ahead of today's news or move a row when it is marked read.
+export function prioritizeWithinDays(
+  sorted: string[],
+  entries: Record<
+    string,
+    { publishedAt?: number | Date | string | null; feedId?: string | null } | undefined
+  >,
+  priority: ReadonlySet<string>,
+) {
+  if (!priority.size) return sorted
+  const result: string[] = []
+  const normal: string[] = []
+  let day = ""
+  for (const id of sorted) {
+    const entry = entries[id]
+    const current = new Date(entry?.publishedAt ?? 0).toDateString()
+    if (current !== day) {
+      for (const other of normal) result.push(other)
+      normal.length = 0
+      day = current
+    }
+    if (entry?.feedId && priority.has(entry.feedId)) result.push(id)
+    else normal.push(id)
+  }
+  return result.concat(normal)
 }
 
 const clean = (s: string) =>

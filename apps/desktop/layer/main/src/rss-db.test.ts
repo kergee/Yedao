@@ -1,3 +1,4 @@
+import { FOLLOW_FOLDERS } from "@follow/shared/device-rss"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { RssDatabase } from "./rss-db"
@@ -332,19 +333,23 @@ describe("feed maintenance", () => {
     expect((await move("Unlisted")).error).toBe("invalid")
     const other = (await db.handle({ type: "add", url: "https://other.org/feed" })).id!
     await db.handle({
-      type: "folder", name: "Tech", action: "create",
+      type: "folder",
+      name: "Tech",
+      action: "create",
     })
     expect(await move("Tech", autoChecked - 1)).toEqual({ changed: 0 })
     expect(await move("Tech")).toEqual({ changed: 1 })
     expect(db.snapshot().feeds.find((f) => f.id === id)).toMatchObject({
-      category: "Tech", manualFolder: 0,
+      category: "Tech",
+      manualFolder: 0,
     })
     const manual = (folder: string) => db.handle({ type: "moveFeed", id: other, folder })
     const check = db.snapshot().feeds.find((f) => f.id === other)!.checked
     await manual("Tech")
     await manual("")
-    expect(await db.handle({ type: "moveFeed", id: other, folder: "Tech", autoChecked: check }))
-      .toEqual({ changed: 0 })
+    expect(
+      await db.handle({ type: "moveFeed", id: other, folder: "Tech", autoChecked: check }),
+    ).toEqual({ changed: 0 })
     expect(db.snapshot().feeds.find((f) => f.id === other)?.category).toBe("")
   })
 
@@ -490,12 +495,65 @@ describe("feed maintenance", () => {
     db.tick()
     await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(2))
   })
+  it("scopes manual refresh to follow folders, while occasional feeds still update automatically", async () => {
+    const { db, download } = create()
+    const id = (await db.handle({ type: "add", url })).id!
+    const other = (await db.handle({ type: "add", url: url + "2" })).id!
+    expect(db.snapshot().feeds[0]).toMatchObject({ followLevel: "normal", priorityAlerts: 0 })
+    await db.handle({ type: "setFollowLevel", id: other, level: "priority" })
+    await db.handle({ type: "pause", id, paused: true })
+    await db.handle({ type: "setFollowLevel", id, level: "occasional" })
+    expect(db.snapshot().feeds.find((f) => f.id === id)?.paused).toBe(1)
+    await db.handle({ type: "refresh", id: FOLLOW_FOLDERS.occasional })
+    expect(download).toHaveBeenCalledTimes(2)
+    await db.handle({ type: "refresh", id: FOLLOW_FOLDERS.priority })
+    expect(download).toHaveBeenCalledTimes(3)
+    expect(download.mock.calls.at(-1)?.[0]).toBe(url + "2")
+    download.mockResolvedValue(result(`<feed>${article(99)}</feed>`))
+    await db.handle({ type: "pause", id, paused: false })
+    db.tick()
+    await vi.waitFor(() =>
+      expect(db.snapshot().items.find((i) => i.title === "Test 99")).toMatchObject({
+        feedId: id,
+        read: 0,
+      }),
+    )
+    const snapshot = db.snapshot()
+    expect((await db.handle({ type: "recent" })).recent?.some((i) => i.title === "Test 99")).toBe(
+      false,
+    )
+    await db.handle({ type: "refresh", id: FOLLOW_FOLDERS.occasional })
+    expect(download).toHaveBeenCalledTimes(5)
+    expect(download.mock.calls.at(-1)?.[0]).toBe(url)
+    await db.handle({ type: "setFollowLevel", id, level: "normal" })
+    expect(db.snapshot().items).toEqual(snapshot.items)
+    expect((await db.handle({ type: "recent" })).recent?.some((i) => i.title === "Test 99")).toBe(
+      true,
+    )
+  })
+  it("rejects invalid levels, missing feeds and stale notification toggles", async () => {
+    const { db } = create()
+    const id = (await db.handle({ type: "add", url })).id!
+    const before = db.snapshot()
+    expect(await db.handle({ type: "setFollowLevel", id, level: "paused" as never })).toEqual({
+      error: "invalid",
+    })
+    expect(await db.handle({ type: "setFollowLevel", id: "missing", level: "priority" })).toEqual({
+      error: "invalid",
+    })
+    expect(await db.handle({ type: "priorityAlerts", id, enabled: true })).toEqual({
+      error: "invalid",
+    })
+    expect(db.snapshot()).toEqual(before)
+  })
   it("preserves articles and marks across validation and replacement", async () => {
     const { db, download } = create()
     const id = (await db.handle({ type: "add", url })).id!
     const item = db.snapshot().items[0]!
     await db.handle({ type: "star", ids: [item.id], value: true })
     await db.handle({ type: "read", ids: [item.id], value: true })
+    await db.handle({ type: "setFollowLevel", id, level: "priority" })
+    await db.handle({ type: "priorityAlerts", id, enabled: true })
     const before = db.snapshot()
     const next = `${url}2`
     expect((await db.handle({ type: "probe", url: next })).preview).toMatchObject({
@@ -509,6 +567,11 @@ describe("feed maintenance", () => {
     const fresh = (await db.handle({ type: "replace", id, url: next })).id
     expect(fresh).toBeTruthy()
     expect(fresh).not.toBe(id)
+    expect(db.snapshot().feeds[0]).toMatchObject({
+      id: fresh,
+      followLevel: "priority",
+      priorityAlerts: 1,
+    })
     expect(download.mock.calls.at(-1)?.[1]["If-None-Match"]).toBeUndefined()
     expect((await db.handle({ type: "add", url: next })).id).toBe(fresh)
     await db.handle({ type: "refresh" })
@@ -769,6 +832,44 @@ describe("on-device automation", () => {
       ).toEqual({ error: "invalid" })
     }
     expect((await db.handle({ type: "rules" })).rules).toEqual(rules)
+  })
+  it("sends opted-in priority alerts once per new post and honors explicit mute and block rules", async () => {
+    const notify = vi.fn()
+    const download = vi.fn<typeof import("./rss-parser").downloadText>().mockResolvedValue(xml)
+    const db = new RssDatabase(":memory:", protector, notify, download)
+    dbs.push(db)
+    const id = (await db.handle({ type: "add", url })).id!
+    const refresh = async (num: number, alerts: string[]) => {
+      download.mockResolvedValue(result(`<feed>${article(num)}</feed>`))
+      await db.handle({ type: "refresh" })
+      expect(notify.mock.calls.at(-1)?.[0].alerts).toEqual(alerts)
+    }
+    await db.handle({ type: "setFollowLevel", id, level: "priority" })
+    await refresh(60, [])
+    await db.handle({ type: "priorityAlerts", id, enabled: true })
+    await refresh(60, [])
+    await refresh(61, ["Test 61"])
+    await refresh(61, [])
+    const apply = async (result: Record<string, boolean>) => {
+      expect(
+        await db.handle({
+          type: "saveRules",
+          rules: JSON.stringify([{ ...rule, condition: [], result }]),
+        }),
+      ).toEqual({})
+    }
+    await apply({ newEntryNotification: true })
+    await refresh(62, ["Test 62"])
+    await apply({ silence: true })
+    await refresh(63, [])
+    await apply({ block: true })
+    await refresh(64, [])
+    await db.handle({ type: "saveRules", rules: "[]" })
+    await db.handle({ type: "setFollowLevel", id, level: "occasional" })
+    await refresh(65, [])
+    await db.handle({ type: "setFollowLevel", id, level: "priority" })
+    expect(db.snapshot().feeds[0]?.priorityAlerts).toBe(0)
+    await refresh(66, [])
   })
   it("suppresses backfill alerts, batches fresh items once and makes blocking reversible", async () => {
     const notify = vi.fn()

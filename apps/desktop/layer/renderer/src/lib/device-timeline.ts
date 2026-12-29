@@ -7,14 +7,27 @@ import { useSubscriptionStore } from "@follow/store/subscription/store"
 import { deviceRequest } from "./device-rule-settings"
 
 let timeline: string[] = []
+let byPosition = false
 export function currentTimeline() {
   return [...timeline]
 }
-export function trackTimeline(ids: string[]) {
+export function trackTimeline(ids: string[], positioned = false) {
   timeline = ids
+  byPosition = positioned
   return () => {
-    if (timeline === ids) timeline = []
+    if (timeline === ids) {
+      timeline = []
+      byPosition = false
+    }
   }
+}
+// Publication time no longer identifies what is above/below a row in a
+// priority or grouped list. Never mark collapsed entries or a stale selection.
+export function timelineNeighbors(entryId: string | undefined, position: "above" | "below") {
+  if (!byPosition) return
+  const index = entryId ? timeline.indexOf(entryId) : -1
+  if (index < 0) return []
+  return position === "above" ? timeline.slice(0, index) : timeline.slice(index + 1)
 }
 function excerpt(html: string) {
   const template = document.createElement("template")

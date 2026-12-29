@@ -5,11 +5,13 @@ import { useRouteParams } from "~/hooks/biz/useRouteParams"
 import { trackTimeline } from "~/lib/device-timeline"
 
 import { useEntriesByView } from "../hooks/useEntriesByView"
+import type { SourceRows } from "../source-groups"
 
 type EntriesStateContextValue = {
   type: "remote" | "local"
   entriesIds: string[]
   groupedCounts?: number[]
+  sources?: SourceRows
   hasNextPage: boolean
   isFetchingNextPage: boolean
   isFetching: boolean
@@ -46,7 +48,10 @@ export const EntriesProvider: React.FC<React.PropsWithChildren> = ({ children })
     },
   })
 
-  useLayoutEffect(() => trackTimeline(entries.entriesIds), [entries.entriesIds])
+  useLayoutEffect(
+    () => trackTimeline(entries.entriesIds, entries.byPosition),
+    [entries.entriesIds, entries.byPosition],
+  )
   const { type: syncType } = entries
 
   const idToIndex = useMemo(() => {
@@ -112,6 +117,7 @@ export const EntriesProvider: React.FC<React.PropsWithChildren> = ({ children })
       type: syncType,
       entriesIds: entries.entriesIds,
       groupedCounts: entries.groupedCounts,
+      sources: entries.sources,
       hasNextPage: entries.hasNextPage,
       isFetchingNextPage: entries.isFetchingNextPage,
       isFetching: entries.isFetching,

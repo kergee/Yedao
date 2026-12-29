@@ -8,7 +8,7 @@ import { startTransition, useCallback } from "react"
 import { useTranslation } from "react-i18next"
 
 import { MenuItemText, useShowContextMenu } from "~/atoms/context-menu"
-import { setUISetting, useUISettingKey } from "~/atoms/settings/ui"
+import { setUISetting } from "~/atoms/settings/ui"
 import { FocusablePresets } from "~/components/common/Focusable"
 import { useNavigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { parseView, useRouteParamsSelector } from "~/hooks/biz/useRouteParams"
@@ -18,6 +18,7 @@ import { useDeviceUnread } from "~/lib/device-rss"
 
 import { resetSelectedFeedIds } from "./atom"
 import { useShowTimelineTabsSettingsModal } from "./TimelineTabsSettingsModal"
+import { useSidebarUnread } from "./UnreadNumber"
 
 const getTimelineTabTestId = (name: string) =>
   `timeline-tab-${name.split(".").pop()?.replaceAll("_", "-")}`
@@ -147,7 +148,7 @@ const ViewAllSwitchButton: FC<{
 }> = ({ timelineId, isActive, setActive, shortcut, navigateToTimeline }) => {
   const unreadByView = useUnreadByView(FeedViewType.All) + useDeviceUnread(FeedViewType.All)
   const { t } = useTranslation()
-  const showSidebarUnreadCount = useUISettingKey("sidebarShowUnreadCount")
+  const { showCount: showSidebarUnreadCount } = useSidebarUnread()
   const item = getView(FeedViewType.All)
   const contextMenuProps = useSubscriptionTabContextMenu({
     timelineId,
@@ -203,7 +204,7 @@ const ViewSwitchButton: FC<{
 }> = ({ view, timelineId, isActive, setActive, shortcut, navigateToTimeline }) => {
   const unreadByView = useUnreadByView(view) + useDeviceUnread(view)
   const { t } = useTranslation()
-  const showSidebarUnreadCount = useUISettingKey("sidebarShowUnreadCount")
+  const { showCount: showSidebarUnreadCount } = useSidebarUnread()
   const item = getView(view)
 
   const { isOver, setNodeRef } = useDroppable({

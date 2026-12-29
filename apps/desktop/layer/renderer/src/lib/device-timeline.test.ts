@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { getNextExecutions } from "../modules/ai-task/next-execution"
-import { recentTimelineText } from "./device-timeline"
+import { recentTimelineText, timelineNeighbors, trackTimeline } from "./device-timeline"
 
 vi.mock("@follow/store/entry/getter", () => ({ getEntry: vi.fn() }))
 vi.mock("@follow/store/subscription/store", () => ({
@@ -31,6 +31,18 @@ vi.mock("./device-rule-settings", () => ({
   }),
 }))
 afterEach(() => vi.useRealTimers())
+it("uses displayed rows for relative read actions only on reordered timelines", () => {
+  const clear = trackTimeline(["priority", "newer", "older"], true)
+  try {
+    expect(timelineNeighbors("newer", "above")).toEqual(["priority"])
+    expect(timelineNeighbors("newer", "below")).toEqual(["older"])
+    expect(timelineNeighbors("priority", "above")).toEqual([])
+    expect(timelineNeighbors("gone", "below")).toEqual([])
+  } finally {
+    clear()
+  }
+  expect(timelineNeighbors("newer", "above")).toBeUndefined()
+})
 describe("scheduled reading", () => {
   it("includes device-only subscriptions and public cloud entries exactly once", async () => {
     const text = await recentTimelineText()

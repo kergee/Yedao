@@ -233,6 +233,8 @@
   "appearance.reading_view.title": "Vue de lecture",
   "appearance.reduce_motion.description": "Réduire le mouvement des éléments pour améliorer les performances et réduire la consommation d'énergie.",
   "appearance.reduce_motion.label": "Réduire le mouvement",
+  "appearance.relaxed_reading.description": "Sur cet appareil, remplace les compteurs de la barre latérale par des points et affiche la date du dernier article de chaque flux. Désactivez ce mode pour rétablir vos préférences.",
+  "appearance.relaxed_reading.title": "Lecture tranquille",
   "appearance.save": "Enregistrer",
   "appearance.subscription_list.title": "Liste d'abonnements",
   "appearance.subscriptions": "Abonnements",

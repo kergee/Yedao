@@ -1,12 +1,14 @@
 import { FeedViewType } from "@follow/constants"
 import { IN_ELECTRON } from "@follow/shared/constants"
 import type { DeviceFeed } from "@follow/shared/device-rss"
+import { FOLLOW_FOLDERS } from "@follow/shared/device-rss"
 import { useIsLoggedIn } from "@follow/store/user/hooks"
 import { cn } from "@follow/utils/utils"
 import { useLayoutEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import { useRelaxedReading } from "~/atoms/relaxed-reading"
 import { useGeneralSettingKey } from "~/atoms/settings/general"
 import { navigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { useRouteParamsSelector } from "~/hooks/biz/useRouteParams"
@@ -14,6 +16,7 @@ import { setDestination, useRss, useRssCommands } from "~/lib/device-rss"
 import { matchesAge, useAgeFilter } from "~/lib/feed-age"
 import { folderId, groupFeeds } from "~/lib/smart-folders"
 import { useFeedListSort } from "~/modules/subscription-column/atom"
+import { UnreadNumber } from "~/modules/subscription-column/UnreadNumber"
 
 import { useDeviceMenu } from "./DeviceMenu"
 import { LocalFeedSearch } from "./LocalFeedSearch"
@@ -126,6 +129,7 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
   }
   const hide = useGeneralSettingKey("hideAllReadSubscriptions")
   const unreadOnly = useGeneralSettingKey("unreadOnly")
+  const relaxed = useRelaxedReading()
   if (
     !IN_ELECTRON ||
     !feeds.length ||
@@ -136,15 +140,20 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
   for (const item of items)
     if (!item.read) unread.set(item.feedId, (unread.get(item.feedId) ?? 0) + 1)
   const compare = (a: DeviceFeed, b: DeviceFeed) => {
+    if ((a.followLevel === "priority") !== (b.followLevel === "priority"))
+      return a.followLevel === "priority" ? -1 : 1
     const names = a.title.localeCompare(b.title, undefined, { numeric: true })
     return (
       (order === "asc" ? 1 : -1) *
       (by === "count" ? (unread.get(a.id) ?? 0) - (unread.get(b.id) ?? 0) || names : names)
     )
   }
-  const renderFeed = (f: DeviceFeed) => {
+  const renderFeed = (f: DeviceFeed, shortcut = false) => {
     const count = unread.get(f.id) ?? 0
-    if (filter === "all" && hide && unreadOnly && !count && feedId !== f.id) return null
+    if (!shortcut && filter === "all" && hide && unreadOnly && !count && feedId !== f.id)
+      return null
+    const level = f.followLevel ?? "normal"
+    const warning = f.failed || f.lastCount === 0 || (!f.savedCount && !!f.checked)
     return (
       <div
         key={f.id}
@@ -156,8 +165,8 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
       >
         <button
           type="button"
-          data-testid="device-feed"
-          ref={feedId === f.id ? selectedFeed : undefined}
+          data-testid={shortcut ? "follow-feed" : "device-feed"}
+          ref={!shortcut && feedId === f.id ? selectedFeed : undefined}
           draggable={!busy}
           onDragStart={(event) => {
             event.stopPropagation()
@@ -176,15 +185,27 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
           }
           onClick={() => navigateEntry({ feedId: f.id, view })}
         >
-          <i
-            className={cn(
-              "size-4 shrink-0 text-orange",
-              f.failed || f.lastCount === 0 || (!f.savedCount && !!f.checked)
-                ? "i-mingcute-warning-line"
-                : "i-mgc-rss-cute-fi",
-            )}
-          />
+          {warning && <i className="i-mingcute-warning-line size-4 shrink-0 text-orange" />}
+          {level !== "normal" ? (
+            <i
+              className={cn(
+                "size-4 shrink-0",
+                level === "priority"
+                  ? "i-mgc-star-cute-fi text-amber-500"
+                  : "i-mingcute-moon-line text-text-secondary",
+              )}
+              title={t(`follow_level.${level}`)}
+            />
+          ) : (
+            !warning && <i className="i-mgc-rss-cute-fi size-4 shrink-0 text-orange" />
+          )}
           <span className="truncate">{f.title}</span>
+          {!!f.priorityAlerts && (
+            <i
+              className="i-mgc-notification-cute-re size-3.5 shrink-0 text-text-secondary"
+              title={t("follow_level.alerts")}
+            />
+          )}
           {!!f.manualFolder && (
             <span className="flex shrink-0 text-text-tertiary" title={t("smart.pinned")}>
               <i className="i-mingcute-pin-line size-3" />
@@ -198,7 +219,14 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
               {new Date(f.latest).toLocaleDateString()}
             </span>
           )}
-          {filter === "all" && !!count && (
+          {filter === "all" && relaxed && (
+            <UnreadNumber
+              unread={level === "occasional" ? 0 : count}
+              latest={f.latest}
+              className="ml-auto"
+            />
+          )}
+          {filter === "all" && !relaxed && level !== "occasional" && !!count && (
             <span className="ml-auto text-xs tabular-nums text-text-tertiary">{count}</span>
           )}
         </button>
@@ -207,6 +235,61 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
   }
   return (
     <div className="mb-1 space-y-px" onClick={(e) => e.stopPropagation()}>
+      {(["priority", "occasional"] as const).map((level) => {
+        const id = FOLLOW_FOLDERS[level]
+        const members = feeds.filter((feed) => feed.followLevel === level).sort(compare)
+        const label = t(`follow_level.${level}`)
+        const priority = level === "priority"
+        return (
+          <details key={id} className="group/follow">
+            <summary
+              className={cn(
+                "flex h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2.5 text-sm hover:bg-fill-tertiary",
+                feedId === id && "bg-fill-secondary",
+              )}
+              title={t(`follow_level.${level}_hint`)}
+            >
+              <button
+                type="button"
+                data-testid={`follow-${level}`}
+                data-sub={id}
+                data-active={feedId === id}
+                className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
+                onClick={(event) => {
+                  event.preventDefault()
+                  if (event.detail <= 1) navigateEntry({ feedId: id, entryId: null, view })
+                }}
+                onDoubleClick={(event) => {
+                  const folder = event.currentTarget.closest("details")
+                  if (folder && members.length) folder.open = !folder.open
+                }}
+              >
+                <i
+                  className={cn(
+                    "size-4 shrink-0",
+                    priority
+                      ? "i-mgc-star-cute-re text-amber-500"
+                      : "i-mingcute-moon-line text-text-secondary",
+                  )}
+                />
+                <span className="truncate">{label}</span>
+                {priority && (
+                  <UnreadNumber
+                    className="ml-auto"
+                    unread={members.reduce((n, f) => n + (unread.get(f.id) ?? 0), 0)}
+                  />
+                )}
+              </button>
+              {!!members.length && (
+                <i className="i-mgc-right-cute-re size-4 shrink-0 text-text-secondary transition-transform group-open/follow:rotate-90" />
+              )}
+            </summary>
+            <div className="ml-[15px] border-l-2 border-border pl-1">
+              {members.map((f) => renderFeed(f, true))}
+            </div>
+          </details>
+        )
+      })}
       <div
         onContextMenu={menu.newMenu}
         className="mt-1 flex h-6 items-center px-2.5 text-xs font-semibold text-text-secondary"
@@ -326,7 +409,9 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
                 type="button"
                 className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
                 data-testid="folder-open"
-                title={t("smart.count", { label, size: group.length, unread: count })}
+                title={
+                  relaxed ? label : t("smart.count", { label, size: group.length, unread: count })
+                }
                 onClick={(e) => {
                   e.preventDefault()
                   if (e.detail <= 1) navigateEntry({ feedId: id, view })
@@ -344,7 +429,7 @@ export function DeviceSources({ view }: { view: FeedViewType }) {
               <i className="i-mgc-right-cute-re size-4 shrink-0 text-text-secondary transition-transform group-open/folder:rotate-90" />
             </summary>
             <div className={cn("ml-[15px] border-l-2 pl-1", line)}>
-              {members.sort(compare).map(renderFeed)}
+              {members.sort(compare).map((f) => renderFeed(f))}
             </div>
           </details>
         )

@@ -236,6 +236,14 @@ export function restoreLibrary(
             break
           }
           const schema = JSON.stringify(header)
+          // Libraries through 1.0.27 use the original health fields. SQLite fills the defaults.
+          if (
+            table === "feed_health" &&
+            names.at(-2) === "followLevel" &&
+            names.at(-1) === "priorityAlerts" &&
+            schema === JSON.stringify([table, names.slice(0, -2)])
+          )
+            names = names.slice(0, -2)
           // Accept older libraries missing the trailing author, clip title or full text flag.
           while (
             table === "items" &&

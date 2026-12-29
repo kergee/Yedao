@@ -266,6 +266,8 @@
   "appearance.reading_view.title": "阅读视图",
   "appearance.reduce_motion.description": "减弱动态效果以提高整体性能并减少电量消耗。",
   "appearance.reduce_motion.label": "减弱动态效果",
+  "appearance.relaxed_reading.description": "用圆点代替侧栏未读数，订阅源旁显示最近发文时间。仅在本机生效，关闭后恢复原设置。",
+  "appearance.relaxed_reading.title": "轻松阅读模式",
   "appearance.save": "保存",
   "appearance.subscription_list.title": "订阅列表",
   "appearance.subscriptions": "订阅",

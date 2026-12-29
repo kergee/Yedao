@@ -49,6 +49,15 @@ export function wechatArticle(value: string): URL | undefined {
 
 export const HIDDEN_FOLDER = "rss-hidden"
 export const WEB_CLIP_FOLDER = "rss-web-clips"
+export const FOLLOW_FOLDERS = {
+  priority: "rss-priority",
+  occasional: "rss-occasional",
+} as const
+export type FollowLevel = "normal" | keyof typeof FOLLOW_FOLDERS
+export function followFolderLevel(id?: string | null) {
+  if (id === FOLLOW_FOLDERS.priority) return "priority"
+  if (id === FOLLOW_FOLDERS.occasional) return "occasional"
+}
 export const CLIP_TITLE_LIMIT = 200
 
 export const isDeviceId = (id?: string | null) => !!id?.startsWith("rss-")
@@ -69,6 +78,8 @@ export type DeviceFeed = {
   archiveReason?: string | null
   archiveAdded?: number | null
   paused?: number
+  followLevel?: FollowLevel
+  priorityAlerts?: number
   latest?: number | null
   reason?: string | null
   failures?: number
@@ -244,6 +255,8 @@ export type DeviceRequest =
   | { type: "body" | "job" | "loadFullText"; id: string }
   | { type: "add"; url: string; title?: string; view?: number }
   | { type: "pause"; id: string; paused: boolean }
+  | { type: "setFollowLevel"; id: string; level: FollowLevel }
+  | { type: "priorityAlerts"; id: string; enabled: boolean }
   | { type: "archivePreview"; id: string; path: string }
   | { type: "archive"; id: string; path: string | null }
   | { type: "discover"; url: string }

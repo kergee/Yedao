@@ -266,6 +266,8 @@
   "appearance.reading_view.title": "Reading View",
   "appearance.reduce_motion.description": "Reducing the motion of elements to improve performance and reduce energy consumption.",
   "appearance.reduce_motion.label": "Reduce Motion",
+  "appearance.relaxed_reading.description": "Replace unread counts in the sidebar with dots and show when each feed last published. Turning this off restores your previous settings on this device.",
+  "appearance.relaxed_reading.title": "Relaxed reading",
   "appearance.save": "Save",
   "appearance.subscription_list.title": "Subscription List",
   "appearance.subscriptions": "Subscriptions",

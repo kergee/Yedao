@@ -1,4 +1,5 @@
 import type { DeviceFeed, DeviceItem } from "@follow/shared/device-rss"
+import { FOLLOW_FOLDERS } from "@follow/shared/device-rss"
 import { describe, expect, it, vi } from "vitest"
 
 import {
@@ -6,6 +7,7 @@ import {
   expandIds,
   folderId,
   groupFeeds,
+  prioritizeWithinDays,
   prepareOrganization,
   organizeFeeds,
   sampleFeeds,
@@ -20,6 +22,49 @@ const items = Array.from({ length: 30 }, (_, i) => ({
   feedId: "rss-f1",
   description: "private",
 })) as DeviceItem[]
+describe("follow levels", () => {
+  it("uses one main scope for visible articles, unread totals and mark-all, preserving explicit folders", () => {
+    const local: DeviceFeed[] = [
+      { ...feeds[0]!, followLevel: "priority" },
+      { ...feeds[1]!, followLevel: "occasional" },
+      feeds[2]!,
+    ]
+    expect([...expandIds(local)]).toEqual(["rss-f1", "rss-f3"])
+    expect(expandIds(local, [folderId("Mixed")])).toContain("rss-f2")
+    expect(expandIds(local, ["rss-f2"])).toContain("rss-f2")
+    expect(expandIds(local, [FOLLOW_FOLDERS.priority])).toEqual(
+      new Set([FOLLOW_FOLDERS.priority, "rss-f1"]),
+    )
+    expect(expandIds(local, [FOLLOW_FOLDERS.occasional])).toEqual(
+      new Set([FOLLOW_FOLDERS.occasional, "rss-f2"]),
+    )
+    expect(expandIds(local, [folderId("rss-priority")])).not.toContain("rss-f1")
+    expect(expandIds(local, []).size).toBe(0)
+  })
+
+  it("keeps day boundaries and chronological order inside each level", () => {
+    const sorted = ["a", "b", "c", "d", "e", "f"]
+    const entries = Object.fromEntries(
+      sorted.map((id, i) => [
+        id,
+        {
+          publishedAt: new Date(2026, 11, i < 4 ? 29 : 28, 20 - i),
+          feedId: ["b", "d", "f"].includes(id) ? "star" : "other",
+        },
+      ]),
+    )
+    expect(prioritizeWithinDays(sorted, entries, new Set(["star"]))).toEqual([
+      "b",
+      "d",
+      "a",
+      "c",
+      "f",
+      "e",
+    ])
+    expect(prioritizeWithinDays(sorted, entries, new Set())).toBe(sorted)
+  })
+})
+
 describe("automatic classification of a new local subscription", () => {
   const feed = { ...feeds[2]!, title: "Coding <https://private.test/path> token=secret" }
   const snapshot = {

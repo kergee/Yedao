@@ -199,6 +199,37 @@ export function useDeviceMenu() {
     const editActions = [
       item(t("device_menu.edit"), () => details(true)),
       new MenuItemText({
+        label: t("follow_level.title"),
+        submenu: [
+          ...(["priority", "normal", "occasional"] as const).map(
+            (level) =>
+              new MenuItemText({
+                label: t(`follow_level.${level}`),
+                checked: level === (f.followLevel ?? "normal"),
+                click: async () => {
+                  if (level === (f.followLevel ?? "normal")) return
+                  if (await run({ type: "setFollowLevel", id: f.id, level }))
+                    toast.success(`${f.title} · ${t(`follow_level.${level}`)}`, {
+                      description: t(`follow_level.${level}_hint`),
+                    })
+                },
+              }),
+          ),
+          divider,
+          new MenuItemText({
+            label: t("follow_level.alerts"),
+            checked: !!f.priorityAlerts,
+            disabled: f.followLevel !== "priority",
+            click: async () => {
+              if (await run({ type: "priorityAlerts", id: f.id, enabled: !f.priorityAlerts }))
+                toast.success(
+                  t(f.priorityAlerts ? "follow_level.alerts_off" : "follow_level.alerts_on"),
+                )
+            },
+          }),
+        ],
+      }),
+      new MenuItemText({
         label: t("device_menu.move"),
         submenu: Array.from(groups.keys(), (folder) =>
           item(

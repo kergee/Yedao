@@ -104,6 +104,7 @@ const FeedItemImpl = ({ view, feedId, className, isPreview }: FeedItemProps) => 
       image: feed.image,
       siteUrl: feed.siteUrl,
       ownerUserId: feed.ownerUserId,
+      latestEntryPublishedAt: feed.latestEntryPublishedAt,
     }
   })
 
@@ -308,7 +309,11 @@ const FeedItemImpl = ({ view, feedId, className, isPreview }: FeedItemProps) => 
               <i className="i-mgc-add-cute-re text-base text-accent" />
             </Button>
           ) : (
-            <UnreadNumber unread={feedUnread} className="ml-2" />
+            <UnreadNumber
+              unread={feedUnread}
+              latest={feed.latestEntryPublishedAt}
+              className="ml-2"
+            />
           )}
         </>
       )}

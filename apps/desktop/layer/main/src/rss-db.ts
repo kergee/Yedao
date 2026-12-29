@@ -14,7 +14,12 @@ import type {
   SavedArticle,
   WebClip,
 } from "@follow/shared/device-rss"
-import { CLIP_TITLE_LIMIT, publicHubRoute, wechatArticle } from "@follow/shared/device-rss"
+import {
+  CLIP_TITLE_LIMIT,
+  followFolderLevel,
+  publicHubRoute,
+  wechatArticle,
+} from "@follow/shared/device-rss"
 import { parseHTML } from "linkedom"
 
 import type { RestoreHooks } from "./library-transfer"
@@ -174,6 +179,7 @@ export class RssDatabase {
       .prepare(
         `SELECT id,title,url,description,published FROM items
       WHERE hiddenAt IS NULL AND EXISTS (SELECT 1 FROM sources WHERE sources.id=items.feedId)
+      AND NOT EXISTS (SELECT 1 FROM feed_health WHERE feed=items.feedId AND followLevel='occasional')
       AND NOT EXISTS (SELECT 1 FROM device_matches WHERE item=items.id AND blocked=1)
       ORDER BY published DESC,id LIMIT 20`,
       )
@@ -181,7 +187,8 @@ export class RssDatabase {
     const excluded = this.db
       .prepare(
         `SELECT remote FROM article_aliases a JOIN items i ON i.id=a.item
-      WHERE i.hiddenAt IS NOT NULL OR EXISTS (SELECT 1 FROM device_matches WHERE item=i.id AND blocked=1)`,
+      WHERE i.hiddenAt IS NOT NULL OR EXISTS (SELECT 1 FROM device_matches WHERE item=i.id AND blocked=1)
+      OR EXISTS (SELECT 1 FROM feed_health WHERE feed=i.feedId AND followLevel='occasional')`,
       )
       .all()
       .map((row) => String(row.remote))
@@ -266,6 +273,14 @@ export class RssDatabase {
  CREATE TABLE IF NOT EXISTS device_rules(id INTEGER PRIMARY KEY,data BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS device_matches(item TEXT,rule TEXT,blocked INTEGER,summary INTEGER,translation INTEGER,PRIMARY KEY(item,rule));
  `)
+    // Attention is independent of both scheduling and the user's topic folders.
+    const health = this.db.prepare("PRAGMA table_info(feed_health)").all()
+    if (!health.some((c) => c.name === "followLevel"))
+      this.db.exec(`ALTER TABLE feed_health ADD COLUMN followLevel TEXT NOT NULL DEFAULT 'normal'
+        CHECK(followLevel IN ('normal','priority','occasional'))`)
+    if (!health.some((c) => c.name === "priorityAlerts"))
+      this.db.exec(`ALTER TABLE feed_health ADD COLUMN priorityAlerts INTEGER NOT NULL DEFAULT 0
+        CHECK(priorityAlerts IN (0,1) AND (priorityAlerts=0 OR followLevel='priority'))`)
     if (
       !this.db
         .prepare("PRAGMA table_info(smart_folders)")
@@ -359,7 +374,7 @@ export class RssDatabase {
     const feeds = this.db
       .prepare(
         `SELECT id,home,title,view,sources.checked,failed,(SELECT count(*) FROM items WHERE feedId=sources.id) AS savedCount,(SELECT size FROM feed_samples WHERE feed_samples.id=sources.id) AS lastCount,sf.folder AS category,sf.topic,coalesce(sf.manual,0) AS manualFolder,siteHost,paused,failures,feed_health.reason,
-        nullif(max(coalesce(feed_health.latest,0),coalesce(w.latest,0)),0) AS latest,
+        followLevel,priorityAlerts,nullif(max(coalesce(feed_health.latest,0),coalesce(w.latest,0)),0) AS latest,
         w.path AS archivePath,w.checked AS archiveChecked,w.added AS archiveAdded,w.reason AS archiveReason
         FROM sources LEFT JOIN source_meta ON sourceId=id LEFT JOIN feed_health ON feed=id LEFT JOIN web_archives w ON w.source=id LEFT JOIN smart_folders sf ON sf.source=id ORDER BY sf.position IS NULL,sf.position,sources.rowid`,
       )
@@ -1074,6 +1089,31 @@ export class RssDatabase {
       )
     }
     if (req.type === "probe") return this.probe(req.url, req.publicOnly)
+    if (req.type === "setFollowLevel" || req.type === "priorityAlerts") {
+      if (
+        typeof req.id !== "string" ||
+        (req.type === "setFollowLevel"
+          ? !["normal", "priority", "occasional"].includes(req.level)
+          : typeof req.enabled !== "boolean")
+      )
+        return Promise.resolve({ error: "invalid" })
+      const { changes } =
+        req.type === "setFollowLevel"
+          ? this.db
+              .prepare(
+                `UPDATE feed_health SET followLevel=?,
+            priorityAlerts=CASE WHEN ?='priority' THEN priorityAlerts ELSE 0 END WHERE feed=?`,
+              )
+              .run(req.level, req.level, req.id)
+          : this.db
+              .prepare(
+                "UPDATE feed_health SET priorityAlerts=? WHERE feed=? AND followLevel='priority'",
+              )
+              .run(Number(req.enabled), req.id)
+      if (!changes) return Promise.resolve({ error: "invalid" })
+      this.notify()
+      return Promise.resolve({})
+    }
     if (req.type === "pause") {
       this.db
         .prepare("UPDATE feed_health SET paused=? WHERE feed=?")
@@ -1102,12 +1142,14 @@ export class RssDatabase {
       return Promise.resolve({})
     }
     if (req.type === "refresh") {
-      if (req.id) return this.enqueue(req.id)
+      const level = followFolderLevel(req.id) ?? null
+      if (req.id && !level) return this.enqueue(req.id)
       const ids = this.db
         .prepare(
-          "SELECT id FROM sources LEFT JOIN feed_health ON feed=id LEFT JOIN smart_folders sf ON sf.source=id WHERE coalesce(paused,0)=0 AND (? IS NULL OR coalesce(sf.folder,'')=?)",
+          `SELECT id FROM sources LEFT JOIN feed_health ON feed=id LEFT JOIN smart_folders sf ON sf.source=id
+          WHERE coalesce(paused,0)=0 AND (? IS NULL OR coalesce(sf.folder,'')=?) AND (? IS NULL OR followLevel=?)`,
         )
-        .all(req.folder ?? null, req.folder ?? null)
+        .all(req.folder ?? null, req.folder ?? null, level, level)
       return Promise.all(ids.map((row) => this.enqueue(String(row.id)))).then(
         (results) => results.find((v) => v.error) ?? {},
       )
@@ -1259,6 +1301,13 @@ export class RssDatabase {
       .prepare(`INSERT INTO items(id,feedId,title,url,description,body,published,added) VALUES(?,?,?,?,?,?,?,?)
  ON CONFLICT(id) DO UPDATE SET title=excluded.title,url=excluded.url,description=excluded.description,body=excluded.body WHERE items.star=0 AND items.fullText=0`)
     const { alerts, ai } = batch
+    const priorityAlerts =
+      dispatch &&
+      !!this.db
+        .prepare(
+          "SELECT 1 FROM feed_health WHERE feed=? AND followLevel='priority' AND priorityAlerts=1",
+        )
+        .get(key)
     const exists = this.db.prepare("SELECT 1 FROM items WHERE id=?")
     const removed = this.db.prepare("SELECT 1 FROM removed_items WHERE id=?")
     const storeMatch = this.db.prepare("INSERT OR IGNORE INTO device_matches VALUES(?,?,?,?,?)")
@@ -1280,7 +1329,7 @@ export class RssDatabase {
           this.db.prepare("UPDATE device_matches SET item=? WHERE item=?").run(itemId, prior)
         }
       }
-      const fresh = this.rules.keys.size && !exists.get(itemId)
+      const fresh = (priorityAlerts || this.rules.keys.size) && !exists.get(itemId)
       save.run(
         `rss-e${item.id}`,
         key,
@@ -1302,7 +1351,10 @@ export class RssDatabase {
         entry_author: item.author ?? "",
       }
       const hits = this.rules.match(fields)
-      if (!hits.length) continue
+      if (!hits.length) {
+        if (priorityAlerts) alerts.push(item.title || name)
+        continue
+      }
       for (const { key: rule, result } of hits) {
         storeMatch.run(
           itemId,
@@ -1318,7 +1370,7 @@ export class RssDatabase {
       if (hits.some((h) => h.result.star)) this.photos.schedule()
       // Initial imports never send article text or generate a burst of notifications.
       if (dispatch) {
-        if (!muted && hits.some((h) => h.result.newEntryNotification))
+        if (!muted && (priorityAlerts || hits.some((h) => h.result.newEntryNotification)))
           alerts.push(item.title || name)
         if (hits.some((h) => h.result.summary || h.result.translation)) ai.push(itemId)
       }
@@ -1523,7 +1575,7 @@ export class RssDatabase {
                 this.db.prepare("UPDATE items SET feedId=? WHERE feedId=?").run(key, id)
                 this.db
                   .prepare(
-                    "INSERT INTO feed_health(feed,paused) SELECT ?,paused FROM feed_health WHERE feed=?",
+                    "INSERT INTO feed_health(feed,paused,followLevel,priorityAlerts) SELECT ?,paused,followLevel,priorityAlerts FROM feed_health WHERE feed=?",
                   )
                   .run(key, id)
                 this.db.prepare("DELETE FROM sources WHERE id=?").run(id)

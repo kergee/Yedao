@@ -31,6 +31,7 @@ import { FeedIcon } from "~/modules/feed/feed-icon"
 import { FeedTitle } from "~/modules/feed/feed-title"
 import { HighlightedText } from "~/modules/spotlight/HighlightedText"
 import { getPreferredTitle } from "~/store/feed/hooks"
+import { FollowIndicator } from "../components/FollowIndicator"
 
 import { StarIcon } from "../star-icon"
 import { readableContentMaxWidth } from "../styles"
@@ -168,6 +169,7 @@ export function AllItem({ entryId, translation, currentFeedTitle }: UniversalIte
       {currentFeedTitle !== thisFeedTitle && (
         <FeedIcon target={related} fallback entry={iconEntry} size={16} />
       )}
+      <FollowIndicator feedId={entry.feedId} />
       <div className={cn("flex h-fit min-w-0 flex-1 items-center truncate text-sm leading-tight")}>
         {entry.firstAudio && <AudioIcon entryId={entryId} src={entry.firstAudio.url} />}
         {entry.video && <VideoIcon src={entry.video} autoPlay={autoPlayVideo} />}

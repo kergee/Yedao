@@ -24,6 +24,7 @@ import { FeedIcon } from "~/modules/feed/feed-icon"
 import { FeedTitle } from "~/modules/feed/feed-title"
 import { getPreferredTitle } from "~/store/feed/hooks"
 
+import { FollowIndicator } from "../components/FollowIndicator"
 import { StarIcon } from "../star-icon"
 import type { UniversalItemProps } from "../types"
 
@@ -204,6 +205,7 @@ export function ListItem({
             isRead && dimRead && "text-text-tertiary",
           )}
         >
+          <FollowIndicator feedId={entry?.feedId} />
           <EllipsisHorizontalTextWithTooltip className="truncate">
             <FeedTitle
               feed={related}

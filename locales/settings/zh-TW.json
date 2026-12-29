@@ -233,6 +233,8 @@
   "appearance.reading_view.title": "閱讀視圖",
   "appearance.reduce_motion.description": "減少元素的動畫效果以提升效能並降低功耗。",
   "appearance.reduce_motion.label": "減少動畫",
+  "appearance.relaxed_reading.description": "以圓點取代側邊欄未讀數，訂閱來源旁顯示最近發文時間。僅在本機生效，關閉後恢復原設定。",
+  "appearance.relaxed_reading.title": "輕鬆閱讀模式",
   "appearance.save": "儲存",
   "appearance.subscription_list.title": "訂閱列表",
   "appearance.subscriptions": "訂閱",

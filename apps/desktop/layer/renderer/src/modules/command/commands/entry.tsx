@@ -1,6 +1,7 @@
 import { getMousePosition } from "@follow/components/hooks/useMouse.js"
 import { FeedViewType } from "@follow/constants"
 import { IN_ELECTRON } from "@follow/shared/constants"
+import { isDeviceId } from "@follow/shared/device-rss"
 import { isEntryStarred } from "@follow/store/collection/getter"
 import { collectionSyncService } from "@follow/store/collection/store"
 import { isOnboardingEntryUrl } from "@follow/store/constants/onboarding"
@@ -8,6 +9,7 @@ import { getEntry } from "@follow/store/entry/getter"
 import { entrySyncServices } from "@follow/store/entry/store"
 import { getMarkReadTimeRange } from "@follow/store/entry/utils"
 import { unreadSyncService } from "@follow/store/unread/store"
+import { useUserStore } from "@follow/store/user/store"
 import { cn, resolveUrlWithBase } from "@follow/utils/utils"
 import { useMutation } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
@@ -25,6 +27,7 @@ import { toggleEntryReadability } from "~/hooks/biz/useEntryActions"
 import { navigateEntry } from "~/hooks/biz/useNavigateEntry"
 import { getRouteParams } from "~/hooks/biz/useRouteParams"
 import { copyToClipboard } from "~/lib/clipboard"
+import { timelineNeighbors } from "~/lib/device-timeline"
 import { exportPageAsPdf } from "~/lib/export"
 import { useModalStack } from "~/components/ui/modal/stacked/hooks"
 import { HtmlExportOptions } from "~/modules/entry-content/components/HtmlExportOptions"
@@ -55,6 +58,19 @@ const getCurrentEntrySortOrder = () => {
       isPreview: getIsPreviewFeed(routeParams),
     }),
   }
+}
+
+type RelativeReadTarget = { entryId?: string; publishedAt: string }
+function markRelative({ entryId, publishedAt }: RelativeReadTarget, position: "above" | "below") {
+  const { routeParams, sortOrder } = getCurrentEntrySortOrder()
+  const rows = timelineNeighbors(entryId ?? routeParams.entryId, position)
+  if (rows) {
+    const signedIn = !!useUserStore.getState().whoami
+    return unreadSyncService.markEntriesAsRead(
+      rows.filter((id) => isDeviceId(id) || (signedIn && !isOnboardingEntryUrl(getEntry(id)?.url))),
+    )
+  }
+  return markAllByRoute(routeParams, getMarkReadTimeRange({ publishedAt, position, sortOrder }))
 }
 
 const useCollect = () => {
@@ -338,17 +354,7 @@ export const useRegisterEntryCommands = () => {
         id: COMMAND_ID.entry.readAbove,
         label: t("entry_actions.mark_above_as_read"),
         category,
-        run: ({ publishedAt }: { publishedAt: string }) => {
-          const { routeParams, sortOrder } = getCurrentEntrySortOrder()
-          return markAllByRoute(
-            routeParams,
-            getMarkReadTimeRange({
-              publishedAt,
-              position: "above",
-              sortOrder,
-            }),
-          )
-        },
+        run: (target: RelativeReadTarget) => markRelative(target, "above"),
       },
       {
         id: COMMAND_ID.entry.read,
@@ -374,17 +380,7 @@ export const useRegisterEntryCommands = () => {
         id: COMMAND_ID.entry.readBelow,
         label: t("entry_actions.mark_below_as_read"),
         category,
-        run: ({ publishedAt }: { publishedAt: string }) => {
-          const { routeParams, sortOrder } = getCurrentEntrySortOrder()
-          return markAllByRoute(
-            routeParams,
-            getMarkReadTimeRange({
-              publishedAt,
-              position: "below",
-              sortOrder,
-            }),
-          )
-        },
+        run: (target: RelativeReadTarget) => markRelative(target, "below"),
       },
       {
         id: COMMAND_ID.entry.imageGallery,
@@ -486,12 +482,12 @@ export type ReadCommand = Command<{
 
 export type ReadAboveCommand = Command<{
   id: typeof COMMAND_ID.entry.readAbove
-  fn: (data: { publishedAt: string }) => void
+  fn: (data: RelativeReadTarget) => void
 }>
 
 export type ReadBelowCommand = Command<{
   id: typeof COMMAND_ID.entry.readBelow
-  fn: (data: { publishedAt: string }) => void
+  fn: (data: RelativeReadTarget) => void
 }>
 
 export type ToggleAITranslationCommand = Command<{

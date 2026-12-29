@@ -440,14 +440,18 @@ export const useEntryActions = ({ entryId, view }: { entryId: string; view: Feed
       new EntryActionMenuItem({
         id: COMMAND_ID.entry.readAbove,
         requiresLogin: isDeviceId(entryId) ? false : undefined,
-        onClick: runCmdFn(COMMAND_ID.entry.readAbove, [{ publishedAt: entry.publishedAt }]),
+        onClick: runCmdFn(COMMAND_ID.entry.readAbove, [
+          { entryId, publishedAt: entry.publishedAt },
+        ]),
         hide: !!isCollection,
         entryId,
       }),
       new EntryActionMenuItem({
         id: COMMAND_ID.entry.readBelow,
         requiresLogin: isDeviceId(entryId) ? false : undefined,
-        onClick: runCmdFn(COMMAND_ID.entry.readBelow, [{ publishedAt: entry.publishedAt }]),
+        onClick: runCmdFn(COMMAND_ID.entry.readBelow, [
+          { entryId, publishedAt: entry.publishedAt },
+        ]),
         hide: !!isCollection,
         entryId,
       }),

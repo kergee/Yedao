@@ -1,4 +1,4 @@
-import type { DeviceFeed, DeviceResult } from "@follow/shared/device-rss"
+import type { DeviceFeed, DeviceResult, FollowLevel } from "@follow/shared/device-rss"
 import { useIsLoggedIn } from "@follow/store/user/hooks"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -68,6 +68,44 @@ export function FeedMaintenance({ feed }: { feed: DeviceFeed }) {
       disabled={loading || busy}
       className="min-w-0 space-y-2 border-t border-border pt-3 text-xs"
     >
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2">
+          {t("follow_level.title")}
+          <select
+            className="rounded-md border border-border bg-background px-2 py-1 text-sm"
+            data-testid="follow-level"
+            value={feed.followLevel ?? "normal"}
+            onChange={(event) =>
+              void run({
+                type: "setFollowLevel",
+                id: feed.id,
+                level: event.target.value as FollowLevel,
+              })
+            }
+          >
+            <option value="priority">{t("follow_level.priority")}</option>
+            <option value="normal">{t("follow_level.normal")}</option>
+            <option value="occasional">{t("follow_level.occasional")}</option>
+          </select>
+        </label>
+        {feed.followLevel === "priority" && (
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              data-testid="priority-alerts"
+              checked={!!feed.priorityAlerts}
+              onChange={(event) =>
+                void run({ type: "priorityAlerts", id: feed.id, enabled: event.target.checked })
+              }
+            />
+            {t("follow_level.alerts")}
+          </label>
+        )}
+      </div>
+      <p className="text-text-secondary">
+        {t(`follow_level.${feed.followLevel ?? "normal"}_hint`)}
+        {!!feed.priorityAlerts && <> {t("follow_level.alerts_on")}</>}
+      </p>
       {feed.home.startsWith("https://") && <ArchiveSettings feed={feed} />}
       {loggedIn ? (
         <div className="flex items-center gap-2">

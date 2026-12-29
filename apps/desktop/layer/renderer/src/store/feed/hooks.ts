@@ -1,6 +1,6 @@
 import { getView } from "@follow/constants"
 import { IN_ELECTRON } from "@follow/shared/constants"
-import { WEB_CLIP_FOLDER } from "@follow/shared/device-rss"
+import { FOLLOW_FOLDERS, WEB_CLIP_FOLDER } from "@follow/shared/device-rss"
 import type { EntryModel } from "@follow/store/entry/types"
 import { useFeedById, usePrefetchFeed } from "@follow/store/feed/hooks"
 import { feedIconSelector } from "@follow/store/feed/selectors"
@@ -58,6 +58,10 @@ export const useFeedHeaderTitle = () => {
     }
     case WEB_CLIP_FOLDER:
       return t("clip.folder")
+    case FOLLOW_FOLDERS.priority:
+      return t("follow_level.priority")
+    case FOLLOW_FOLDERS.occasional:
+      return t("follow_level.occasional")
     case FEED_COLLECTION_LIST: {
       return t(IN_ELECTRON ? "device_menu.localFavorites" : "words.starred")
     }

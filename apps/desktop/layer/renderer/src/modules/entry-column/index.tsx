@@ -26,6 +26,7 @@ import { aiTimelineEnabledAtom } from "./atoms/ai-timeline"
 import { AITimelineLoadingOverlay } from "./components/ai-timeline-loading/AITimelineLoadingOverlay"
 import { EntryColumnWrapper } from "./components/entry-column-wrapper/EntryColumnWrapper"
 import { FooterMarkItem } from "./components/FooterMarkItem"
+import { SourceViewSwitch } from "./components/SourceView"
 import { useEntriesActions, useEntriesState } from "./context/EntriesContext"
 import { EntryItemSkeleton } from "./EntryItemSkeleton"
 import { EntryColumnGrid } from "./grid"
@@ -93,7 +94,7 @@ function EntryColumnContent() {
     return () => actions.setOnReset(null)
   }, [actions, scrollTimelineToTop])
 
-  const { entriesIds, groupedCounts } = state
+  const { entriesIds, groupedCounts, sources } = state
   useSnapEntryIdList(entriesIds)
 
   const {
@@ -112,7 +113,7 @@ function EntryColumnContent() {
   const title = useFeedHeaderTitle()
   useTitle(title)
   const isLoggedIn = useIsLoggedIn()
-  const timelineIdentity = `${view}:${routeFeedId ?? ""}`
+  const timelineIdentity = `${view}:${routeFeedId ?? ""}:${!!sources}`
 
   useEffect(() => {
     if (!activeEntryId) return
@@ -215,6 +216,8 @@ function EntryColumnContent() {
   const renderAsRead = useGeneralSettingKey("renderMarkUnread")
   const handleRangeChange = useCallback(
     (e: Range) => {
+      // Expanding or collapsing a source moves many rows without reading them.
+      if (sources) return
       if (latestRangeStartIndexRef.current === e.startIndex) {
         return
       }
@@ -237,7 +240,7 @@ function EntryColumnContent() {
       // For gird, render as mark read logic
       handleRenderMarkRead?.(e, isInteracted.current)
     },
-    [flushScrollMarkRead, handleRenderMarkRead, isScrollResetPending, renderAsRead, view],
+    [flushScrollMarkRead, handleRenderMarkRead, isScrollResetPending, renderAsRead, sources, view],
   )
 
   // Changes when a fetch ends, so the list asks again for a page it asked for meanwhile
@@ -274,11 +277,12 @@ function EntryColumnContent() {
         isRefreshing={isRefreshing}
         onBeforeRefresh={scrollTimelineToTop}
       />
+      <SourceViewSwitch />
 
       <EntryColumnWrapper
         ref={scrollAreaRef}
         onScroll={handleCombinedScroll}
-        key={`${routeFeedId}-${view}`}
+        key={timelineIdentity}
       >
         {entriesIds.length === 0 ? (
           // Guests can't load the timeline and the login modal covers it, so keep the placeholder
@@ -301,6 +305,7 @@ function EntryColumnContent() {
             view={view}
             feedId={routeFeedId || ""}
             entriesIds={entriesIds}
+            sources={sources}
             fetchNextPage={fetchNextPage}
             refetch={actions.refetch}
             groupCounts={groupedCounts}
@@ -310,7 +315,11 @@ function EntryColumnContent() {
             suspendMarkRead={isScrollResetPending}
             syncType={state.type}
             Footer={
-              isCollection ? void 0 : <FooterMarkItem view={view} fetchedTime={state.fetchedTime} />
+              isCollection || sources ? (
+                void 0
+              ) : (
+                <FooterMarkItem view={view} fetchedTime={state.fetchedTime} />
+              )
             }
           />
         )}

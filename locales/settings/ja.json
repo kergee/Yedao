@@ -266,6 +266,8 @@
   "appearance.reading_view.title": "リーディングビュー",
   "appearance.reduce_motion.description": "要素の動きを減らして、パフォーマンスを向上させ、エネルギー消費を抑えます。",
   "appearance.reduce_motion.label": "動きを減らす",
+  "appearance.relaxed_reading.description": "サイドバーの未読数を点に置き換え、配信元の最新記事の日時を表示します。この端末のみで有効です。オフにすると元の設定に戻ります。",
+  "appearance.relaxed_reading.title": "ゆったり読書モード",
   "appearance.save": "保存",
   "appearance.subscription_list.title": "購読リスト",
   "appearance.subscriptions": "購読",

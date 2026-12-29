@@ -27,6 +27,7 @@ import { bundledThemesInfo } from "shiki/themes"
 import { toast } from "sonner"
 import { cssFileLimit } from "@follow/shared/device-rss"
 
+import { setRelaxedReading, useRelaxedReading } from "~/atoms/relaxed-reading"
 import {
   customCSSPreviewAtom,
   getUISettings,
@@ -44,7 +45,12 @@ import { useShowCustomizeToolbarModal } from "~/modules/customize-toolbar/modal"
 
 import { useShowTimelineTabsSettingsModal } from "../../subscription-column/TimelineTabsSettingsModal"
 import { SETTING_MODAL_ID } from "../constants"
-import { SettingActionItem, SettingDescription, SettingTabbedSegment } from "../control"
+import {
+  SettingActionItem,
+  SettingDescription,
+  SettingSwitch,
+  SettingTabbedSegment,
+} from "../control"
 import { createDefineSettingItem } from "../helper/builder"
 import { createSettingBuilder } from "../helper/setting-builder"
 import { SettingItemGroup } from "../section"
@@ -56,6 +62,7 @@ const defineItem = createDefineSettingItem("ui", useUISettingValue, setUISetting
 export const SettingAppearance = () => {
   const { t } = useTranslation("settings")
   const isMobile = useMobile()
+  const relaxed = useRelaxedReading()
   return (
     <div className="mt-4">
       <SettingBuilder
@@ -77,7 +84,19 @@ export const SettingAppearance = () => {
             value: t("appearance.subscription_list.title"),
           },
 
+          IN_ELECTRON && (
+            <SettingItemGroup key="relaxed-reading">
+              <SettingSwitch
+                checked={relaxed}
+                className="mt-4"
+                onCheckedChange={setRelaxedReading}
+                label={t("appearance.relaxed_reading.title")}
+              />
+              <SettingDescription>{t("appearance.relaxed_reading.description")}</SettingDescription>
+            </SettingItemGroup>
+          ),
           defineItem("sidebarShowUnreadCount", {
+            disabled: relaxed,
             label: t("appearance.unread_count.sidebar.title"),
             description: t("appearance.unread_count.sidebar.description"),
           }),
